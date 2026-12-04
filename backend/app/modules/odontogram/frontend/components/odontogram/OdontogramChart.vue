@@ -853,20 +853,6 @@ defineExpose({
           color="neutral"
           variant="subtle"
         />
-        <UBadge
-          v-if="mode === 'planning'"
-          :label="t('odontogram.planning')"
-          color="warning"
-          variant="subtle"
-        />
-        <UBadge
-          v-if="isClickToApplyMode"
-          :label="multiToothConfig
-            ? t(multiToothConfig.labelKey)
-            : t(`odontogram.treatments.types.${selectedTreatmentType}`)"
-          color="primary"
-          variant="solid"
-        />
       </div>
 
       <!-- Dentition toggle -->
@@ -942,7 +928,7 @@ defineExpose({
         dir="ltr"
       >
         <div
-          class="odontogram-grid bg-surface rounded-lg border border-default p-4 pb-10"
+          class="odontogram-grid bg-surface rounded-lg border border-default p-4"
           :class="{ 'cursor-crosshair': isClickToApplyMode }"
         >
           <!-- Upper arch -->

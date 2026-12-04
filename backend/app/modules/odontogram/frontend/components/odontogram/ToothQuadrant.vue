@@ -213,8 +213,11 @@ function isUpperTooth(toothNumber: number): boolean {
   position: relative;
 }
 
+/* min-height, not height: lateral + occlusal views + number run taller
+   than 160px, and a fixed height let them spill onto the arch label. */
 .tooth-cell-dual {
-  height: 160px;
+  height: auto;
+  min-height: 160px;
 }
 
 /* Subtle underline for any tooth that belongs to a group */

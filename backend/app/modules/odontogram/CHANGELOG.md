@@ -4,8 +4,10 @@
 
 - ui: diagnosis mode has no catalog bar under the chart; a tooth click opens the diagnosis modal, which carries its own bar.
 - ui: the diagnosis modal's bar drops the redundant mode chip, divider and "select a procedure" hints. The step-1 subtitle names only the tooth until a diagnosis is picked.
+- ui: the Planning / armed-treatment badges next to the chart title are gone.
 - ui: the surface / diagnosis modal's Next and Confirm are solid primary buttons.
 - fix: the tooth info card opened on top of the diagnosis/surface modal (the same click toggled both). The card is now controlled and stays closed while any chart modal is open (`tooltipBlocked` on `ToothQuadrant`); a click that opens no modal still shows it, so touch devices keep access to it.
+- fix: with the lateral view on, tooth cells had a fixed 160px height while their content is taller, so numbers spilled onto the "Lower jaw" label. Cells use `min-height` and the grid's extra bottom padding is gone.
 - ui: diagnosis entry now uses a two-step diagnosis/surface modal with a keyboard-accessible clickable lateral view; plan CTA is a direct action without an alert card, and the patient summary names the empty state clearly.
 - design: set Dentum clinical blue to `#00A7EF` as the default primary token and update the design-system reference.
 - fix: treatment and plan-item creation now share one transaction, so a failed plan link cannot leave an orphaned treatment. The doctor flow supports selecting either the tooth or procedure first, searches long procedure lists, supports keyboard tooth selection, clears stale patient data, and prevents duplicate submissions.
