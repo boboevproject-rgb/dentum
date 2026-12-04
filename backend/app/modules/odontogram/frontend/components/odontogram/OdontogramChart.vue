@@ -1073,9 +1073,10 @@ defineExpose({
         @arch-hover="handleArchHover"
       />
 
-      <!-- Treatment Bar -->
+      <!-- Treatment Bar. Diagnosis mode has none here: a tooth click opens
+           the diagnosis modal, which carries its own bar. -->
       <TreatmentBar
-        v-if="!isReadonly && !(isDiagnosisMode && showSurfaceSelector)"
+        v-if="!isReadonly && !isDiagnosisMode"
         v-model:selected-treatment="selectedTreatmentType"
         v-model:selected-catalog-item-id="selectedCatalogItemId"
         :selected-status="selectedTreatmentStatus"

@@ -140,6 +140,8 @@ test.describe('patient detail', () => {
     const diagnosisDialog = loggedIn.getByRole('dialog').filter({ hasText: /tooth 11/i })
     await expect(diagnosisDialog.getByText(/choose a diagnosis, then mark affected surfaces/i)).toBeVisible()
     await expect(diagnosisDialog.locator('.treatment-bar .diagnosis-mode-indicator')).toBeVisible()
+    // The chart carries no inline catalog bar in diagnosis mode.
+    await expect(chart.locator('.treatment-bar')).toHaveCount(0)
     const nextStep = diagnosisDialog.getByTestId('diagnosis-next')
     await expect(nextStep).toBeDisabled()
     await diagnosisDialog.locator('.treatment-bar .treatment-btn').first().click()

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ui: diagnosis mode has no catalog bar under the chart; a tooth click opens the diagnosis modal, which carries its own bar.
 - ui: the surface / diagnosis modal's Next and Confirm are solid primary buttons.
 - ui: diagnosis entry now uses a two-step diagnosis/surface modal with a keyboard-accessible clickable lateral view; plan CTA is a direct action without an alert card, and the patient summary names the empty state clearly.
 - design: set Dentum clinical blue to `#00A7EF` as the default primary token and update the design-system reference.
