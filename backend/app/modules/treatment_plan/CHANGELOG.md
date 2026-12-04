@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ui: a plan card in the patient's plan list opens the plan on a click anywhere on the card (stretched title button; action buttons stay on top), replacing the "View details" button.
 - ui: the create/edit plan modal's submit and the cascade-reassign confirm are solid primary buttons.
 - fix: item, ordering, and session contract edits on a confirmed plan now lock and reopen the plan, cancel the obsolete draft quote, and require a fresh clinician confirmation. A paid invoice blocks all contract mutations, including session edits and explicit reopen; clinical completion remains available.
 - fix: repointing a reopened plan to its replacement quote now refreshes the ORM relationship as well as the foreign key, and item edits expire the cached item collection. Lock checks, quote mirroring, and a replacement quote snapshot therefore use the current plan state. Explicit reopen checks for paid invoices before reporting a workflow-state error.

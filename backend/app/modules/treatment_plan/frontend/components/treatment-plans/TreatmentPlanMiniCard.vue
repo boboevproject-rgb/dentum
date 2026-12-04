@@ -56,7 +56,15 @@ const { format: formatCurrency } = useCurrency()
           class="w-4 h-4 text-warning-accent shrink-0"
         />
         <h4 class="font-semibold text-sm text-default truncate">
-          {{ plan.title || plan.plan_number }}
+          <!-- The whole card opens the plan: this button's hit area is
+               stretched over the card (::after); action buttons sit above. -->
+          <button
+            type="button"
+            class="plan-card-link"
+            @click="emit('view', plan)"
+          >
+            {{ plan.title || plan.plan_number }}
+          </button>
         </h4>
       </div>
       <UBadge
@@ -124,16 +132,7 @@ const { format: formatCurrency } = useCurrency()
     </div>
 
     <!-- Actions -->
-    <div class="flex items-center gap-2 flex-wrap">
-      <UButton
-        size="xs"
-        variant="soft"
-        color="neutral"
-        @click="emit('view', plan)"
-      >
-        {{ t('common.viewDetails') }}
-      </UButton>
-
+    <div class="plan-card-actions flex items-center gap-2 flex-wrap empty:hidden">
       <UButton
         v-if="plan.status === 'draft' && totalCount > 0"
         size="xs"
@@ -171,6 +170,8 @@ const { format: formatCurrency } = useCurrency()
 
 <style scoped>
 .plan-mini-card {
+  position: relative;
+  cursor: pointer;
   padding: var(--density-card-padding-y, 16px) var(--density-card-padding-x, 20px);
   border-radius: 0.5rem;
   border: 1px solid #E5E7EB;
@@ -200,5 +201,32 @@ const { format: formatCurrency } = useCurrency()
 :root.dark .plan-mini-card.is-active {
   border-color: #1D4ED8;
   background-color: rgba(30, 58, 138, 0.1);
+}
+.plan-card-link {
+  text-align: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plan-card-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.plan-card-link:focus-visible {
+  outline: none;
+}
+
+.plan-mini-card:has(.plan-card-link:focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.plan-card-actions {
+  position: relative;
+  z-index: 1;
 }
 </style>
