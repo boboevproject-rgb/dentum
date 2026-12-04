@@ -3,6 +3,7 @@
 ## Unreleased
 
 - ui: diagnosis mode has no catalog bar under the chart; a tooth click opens the diagnosis modal, which carries its own bar.
+- ui: the diagnosis modal's bar drops the redundant mode chip, divider and "select a procedure" hints. The step-1 subtitle names only the tooth until a diagnosis is picked.
 - ui: the surface / diagnosis modal's Next and Confirm are solid primary buttons.
 - fix: the tooth info card opened on top of the diagnosis/surface modal (the same click toggled both). The card is now controlled and stays closed while any chart modal is open (`tooltipBlocked` on `ToothQuadrant`); a click that opens no modal still shows it, so touch devices keep access to it.
 - ui: diagnosis entry now uses a two-step diagnosis/surface modal with a keyboard-accessible clickable lateral view; plan CTA is a direct action without an alert card, and the patient summary names the empty state clearly.

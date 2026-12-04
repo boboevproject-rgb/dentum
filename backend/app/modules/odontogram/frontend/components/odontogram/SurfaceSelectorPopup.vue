@@ -227,7 +227,12 @@ watch(() => props.open, (isOpen) => {
               : t('odontogram.selectSurfaces') }}
           </h3>
           <p class="text-caption text-subtle">
-            {{ t(`odontogram.treatments.types.${treatmentType}`) }} - {{ t('odontogram.tooth') }} {{ toothNumber }}
+            <!-- Before a diagnosis is picked treatmentType is only the chart's
+                 placeholder default, so name just the tooth. -->
+            <template v-if="!diagnosisMode || selectedTreatment">
+              {{ t(`odontogram.treatments.types.${treatmentType}`) }} -
+            </template>
+            {{ t('odontogram.tooth') }} {{ toothNumber }}
           </p>
         </div>
       </div>

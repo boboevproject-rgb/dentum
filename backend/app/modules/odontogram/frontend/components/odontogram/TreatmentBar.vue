@@ -679,21 +679,11 @@ const planMenuItems = computed(() => [
 
     <!-- Top row: Status + Categories + Instructions -->
     <div class="top-row">
-      <!-- Diagnosis Mode Indicator -->
-      <div
-        v-if="isDiagnosisMode"
-        class="diagnosis-mode-indicator"
-      >
-        <UIcon
-          name="i-lucide-stethoscope"
-          class="w-4 h-4"
-        />
-        <span class="diagnosis-label">{{ t('odontogram.diagnosisMode') }}</span>
-      </div>
-
+      <!-- Diagnosis mode only renders inside the tooth modal, whose header
+           already names the step — no mode chip, divider or hints there. -->
       <!-- Status Toggle (hidden in diagnosis mode) -->
       <div
-        v-else-if="showStatusToggle"
+        v-if="showStatusToggle"
         class="status-toggle"
       >
         <button
@@ -747,7 +737,10 @@ const planMenuItems = computed(() => [
       </Transition>
 
       <!-- Divider -->
-      <div class="divider" />
+      <div
+        v-if="!isDiagnosisMode"
+        class="divider"
+      />
 
       <!-- Category Tabs -->
       <div class="category-tabs">
@@ -769,7 +762,7 @@ const planMenuItems = computed(() => [
 
       <!-- Cancel button (when treatment or position action is selected) -->
       <div
-        v-if="hasActiveMode"
+        v-if="hasActiveMode && !isDiagnosisMode"
         class="cancel-section"
       >
         <UButton
@@ -785,6 +778,7 @@ const planMenuItems = computed(() => [
 
       <!-- Instructions + mode toggle -->
       <div
+        v-if="!isDiagnosisMode"
         class="instructions"
         :class="{ 'multi-tooth-hint': activeMultiToothConfig }"
       >
@@ -1072,29 +1066,6 @@ const planMenuItems = computed(() => [
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-
-/* Diagnosis Mode Indicator */
-.diagnosis-mode-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  background: #DBEAFE;
-  border: 1px solid #93C5FD;
-  border-radius: 8px;
-  color: #1D4ED8;
-}
-
-:root.dark .diagnosis-mode-indicator {
-  background: rgba(59, 130, 246, 0.15);
-  border-color: rgba(59, 130, 246, 0.4);
-  color: #60A5FA;
-}
-
-.diagnosis-label {
-  font-size: 13px;
-  font-weight: 500;
 }
 
 /* Status Toggle */
@@ -1390,7 +1361,6 @@ const planMenuItems = computed(() => [
     display: none;
   }
 
-  .diagnosis-mode-indicator,
   .status-toggle {
     order: 1;
   }
