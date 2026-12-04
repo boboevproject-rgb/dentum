@@ -993,10 +993,11 @@ function openPatientFile() {
                   {{ t('common.cancel') }}
                 </UButton>
                 <UButton
+                  color="primary"
+                  variant="solid"
                   icon="i-lucide-calendar-plus"
                   :loading="isSubmitting"
                   :aria-disabled="!canSave || undefined"
-                  :class="!canSave ? 'opacity-50 cursor-not-allowed' : ''"
                   @click="handleSave"
                 >
                   {{ t('common.save') }}

@@ -511,6 +511,7 @@ watch(() => props.open, (isOpen) => {
           <UButton
             v-if="diagnosisMode && !diagnosisStep"
             color="primary"
+            variant="solid"
             trailing-icon="i-lucide-arrow-right"
             :disabled="!selectedTreatment"
             data-testid="diagnosis-next"
@@ -521,6 +522,7 @@ watch(() => props.open, (isOpen) => {
           <UButton
             v-else
             color="primary"
+            variant="solid"
             :disabled="diagnosisMode ? !selectedTreatment : selectedSurfaces.length === 0"
             @click="handleConfirm"
           >

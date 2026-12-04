@@ -299,6 +299,8 @@ function closeModal() {
               {{ t('actions.cancel') }}
             </UButton>
             <UButton
+              color="primary"
+              variant="solid"
               :loading="loading"
               icon="i-lucide-plus"
               @click="handleSubmit"
@@ -346,6 +348,8 @@ function closeModal() {
               {{ t('treatmentPlans.items.cascadeReassign.cancel') }}
             </UButton>
             <UButton
+              color="primary"
+              variant="solid"
               :loading="loading"
               icon="i-lucide-users"
               @click="confirmCascade(true)"
