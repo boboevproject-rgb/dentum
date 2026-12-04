@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ui: the plan timeline's "Add plan note" button is large and spans the block width.
 - fix(i18n): the linked-treatment chip on a note showed the server-picked catalog name (Spanish first) or the raw clinical type. The linked brief now also carries `names` and `clinical_type` and the card picks the viewer's language.
 
 - fix(#699): `linkAttachment` / `unlinkAttachment` posted to
