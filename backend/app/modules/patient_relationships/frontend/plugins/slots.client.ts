@@ -8,8 +8,7 @@ import { PERMISSIONS } from '~~/app/config/permissions'
  * Contributes its own card into `patient.summary.cards` — the same
  * extension point `patients_clinical`'s MedicalHistoryCard uses — without
  * either module importing the other. order: 55 places it just after
- * MedicalHistoryCard (order: 50) and before patients' QuickActionsCard
- * (order: 60, meant to render last — don't tie with it).
+ * MedicalHistoryCard (order: 50).
  */
 export default defineNuxtPlugin(() => {
   registerSlot('patient.summary.cards', {

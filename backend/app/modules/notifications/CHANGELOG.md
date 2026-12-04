@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ui: the per-patient notification preferences card moved from the patient Summary (`patient.summary.cards`) to the Info tab (`patient.info.cards`); it is patient data, not a summary snapshot.
 - fix: the send side is keyed by the same closed vocabulary as the
   preferences (#683). `POST /send` and the `send_notification` agent tool
   type `notification_type` as `NotificationType`, so a misspelt type

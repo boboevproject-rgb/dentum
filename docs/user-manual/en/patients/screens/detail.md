@@ -48,9 +48,13 @@ one click reaches the detail.
     Click → dental chart in diagnosis mode.
   - **Medical history** *(patients_clinical)* — allergies, systemic
     diseases, medication. Click → edit history.
-  - **Quick actions** *(patients)* — Appointment, Budget, Document
-    and the `patient.summary.actions` slot for sibling modules
-    (recalls *Set recall*, notifications, etc.).
+
+  Sibling-module actions (recalls *Set recall*, prescriptions *New
+  prescription*) render as a button row above the cards via the
+  `patient.summary.actions` slot.
+- **Info** — personal, contact and administrative data plus cards that
+  modules contribute via the `patient.info.cards` slot (notification
+  preferences).
 - **Tabs** — Info, Clinical, Administration, Gallery, History. In
   Clinical and Administration the sub-nav is a pill-bar exposing all
   modes upfront (Diagnosis · Plans · Appointments · History /
@@ -120,7 +124,7 @@ The `do_not_contact` flag is the operational opt-out. When enabled:
 
 ## Notification preferences
 
-The summary card carries per-patient channel preferences: preferred
+A card in the **Info** tab carries per-patient channel preferences: preferred
 channel (email, WhatsApp or SMS), an SMS opt-in toggle (SMS sends only
 when enabled), and the UI language. `do_not_contact` overrides
 everything.

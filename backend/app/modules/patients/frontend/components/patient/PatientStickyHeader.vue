@@ -13,8 +13,8 @@
  *
  * The legacy ``patient.summary.actions`` slot (recalls "Set recall",
  * etc.) is no longer rendered in the header. It overflowed the bar
- * and competed with identity. Those module actions now live where
- * they belong — inside the Quick-Actions card on the Resumen grid.
+ * and competed with identity. Those module actions render as a
+ * button row above the Resumen cards.
  */
 
 import type { PatientExtended } from '~~/app/types'

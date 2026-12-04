@@ -81,12 +81,18 @@ None.
   module so siblings can plug into the patient file without imports:
   - `patient.summary.cards` — entries in the Resumen grid. Ctx
     `{ patient }`. Order convention: 10 plan, 20 next appointment,
-    30 balance, 40 diagnoses, 50 medical history, 60 quick actions.
+    30 balance, 40 diagnoses, 50 medical history. (The patients-owned
+    Quick-actions card at 60 was removed.)
+  - `patient.info.cards` — module cards in the Info (Datos) tab, after
+    the administrative card and before the danger zone. Ctx
+    `{ patient }`. Used by `notifications` for the per-patient
+    preferences card.
   - `patient.header.alerts` — clinical chips inside
     ``PatientStickyHeader``. Ctx `{ patient }`. Owner: ``patients_clinical``.
   - `patient.summary.actions` — module-contributed action buttons
-    (recalls "Set recall", etc.). Rendered in both the sticky header
-    and the Quick-Actions card. Ctx `{ patient }`. Kept under its
+    (recalls "Set recall", etc.). Rendered as a button row above the
+    Resumen cards.
+    Ctx `{ patient }`. Kept under its
     legacy name so existing registrations keep working.
   - `patient.detail.administracion.payments` — owned by ``payments``,
     drives the Cobros sub-mode in the Administración tab.

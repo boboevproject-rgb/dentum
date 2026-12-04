@@ -217,6 +217,12 @@ const summaryCards = computed(() =>
   patient.value ? resolve('patient.summary.cards', { patient: patient.value }) : []
 )
 
+// Module actions (recalls "Set recall", prescriptions "New prescription")
+// shown as a row above the cards since the Quick-actions card was removed.
+const summaryActions = computed(() =>
+  patient.value ? resolve('patient.summary.actions', { patient: patient.value }) : []
+)
+
 // Archive patient
 const isArchiveModalOpen = ref(false)
 
@@ -355,6 +361,17 @@ function collect() {
             <ClientOnly>
               <div class="mt-4 space-y-4 overflow-visible">
                 <div
+                  v-if="summaryActions.length"
+                  class="flex flex-wrap items-start gap-2"
+                >
+                  <component
+                    :is="entry.component"
+                    v-for="entry in summaryActions"
+                    :key="entry.id"
+                    :ctx="{ patient }"
+                  />
+                </div>
+                <div
                   v-if="summaryCards.length === 0"
                   class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-4"
                 >
@@ -434,6 +451,11 @@ function collect() {
                 :patient="patient"
                 :can-edit="canEditPatient"
                 @edit="openSectionModal('billing')"
+              />
+
+              <ModuleSlot
+                name="patient.info.cards"
+                :ctx="{ patient }"
               />
 
               <!-- Danger zone -->
