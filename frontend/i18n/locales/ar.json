@@ -1382,6 +1382,12 @@
     "deleteFailed": "فشل الحذف"
   },
   "common": {
+    "apply": "تطبيق",
+    "selectDate": "اختر التاريخ",
+    "selectTime": "اختر الوقت",
+    "previousMonth": "الشهر السابق",
+    "nextMonth": "الشهر التالي",
+    "searchTime": "ابحث عن وقت…",
     "andMore": "+{count} أخرى",
     "save": "حفظ",
     "add": "إضافة",

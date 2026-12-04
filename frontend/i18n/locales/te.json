@@ -1382,6 +1382,12 @@
     "deleteFailed": "తొలగించడం విఫలమైంది"
   },
   "common": {
+    "apply": "వర్తించు",
+    "selectDate": "తేదీని ఎంచుకోండి",
+    "selectTime": "సమయాన్ని ఎంచుకోండి",
+    "previousMonth": "మునుపటి నెల",
+    "nextMonth": "తదుపరి నెల",
+    "searchTime": "సమయం వెతకండి…",
     "andMore": "+{count} మరిన్ని",
     "save": "సేవ్ చేయండి",
     "add": "జోడించండి",

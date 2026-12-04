@@ -1382,6 +1382,12 @@
     "deleteFailed": "Falha ao eliminar"
   },
   "common": {
+    "apply": "Aplicar",
+    "selectDate": "Selecionar data",
+    "selectTime": "Selecionar hora",
+    "previousMonth": "Mês anterior",
+    "nextMonth": "Mês seguinte",
+    "searchTime": "Pesquisar hora…",
     "andMore": "+{count} mais",
     "save": "Guardar",
     "add": "Adicionar",

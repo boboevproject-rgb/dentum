@@ -1382,6 +1382,12 @@
     "deleteFailed": "Failed to delete"
   },
   "common": {
+    "apply": "Apply",
+    "selectDate": "Select date",
+    "selectTime": "Select time",
+    "previousMonth": "Previous month",
+    "nextMonth": "Next month",
+    "searchTime": "Search time…",
     "andMore": "+{count} more",
     "save": "Save",
     "add": "Add",

@@ -164,3 +164,8 @@ obligatorios; al pulsarlo cuando falta alguno, resalta los campos
 incompletos y no envía la solicitud. La lista opcional solo incluye
 asistentes activos de esta clínica. La API no permite asignar usuarios
 de otra clínica.
+
+**Fecha** abre un calendario: elige un día (o **Hoy**) y pulsa
+**Aplicar**. **Hora de inicio** es una lista con búsqueda de huecos
+según la duración de slot de la clínica; una hora fuera de la rejilla
+(una cita arrastrada a las 09:10) se mantiene en la lista.

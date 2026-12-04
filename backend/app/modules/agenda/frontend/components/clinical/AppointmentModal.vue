@@ -796,28 +796,21 @@ function openPatientFile() {
                   :label="t('appointments.date')"
                   required
                 >
-                  <UInput
+                  <DatePickerField
                     v-model="formData.date"
-                    type="date"
                     :size="isMobile ? 'lg' : 'md'"
-                    icon="i-lucide-calendar"
-                    :class="attemptedSave && !formData.date ? 'ring-2 ring-error' : ''"
-                    :aria-invalid="attemptedSave && !formData.date"
-                    required
+                    :invalid="attemptedSave && !formData.date"
                   />
                 </UFormField>
                 <UFormField
                   :label="t('appointments.startTime')"
                   required
                 >
-                  <UInput
+                  <TimePickerField
                     v-model="formData.startTime"
-                    type="time"
+                    :step="clinic.slotDuration.value"
                     :size="isMobile ? 'lg' : 'md'"
-                    icon="i-lucide-clock"
-                    :class="attemptedSave && !formData.startTime ? 'ring-2 ring-error' : ''"
-                    :aria-invalid="attemptedSave && !formData.startTime"
-                    required
+                    :invalid="attemptedSave && !formData.startTime"
                   />
                 </UFormField>
               </div>
