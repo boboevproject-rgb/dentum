@@ -14,7 +14,8 @@ procedure to a treatment plan after clinician review.
 1. Open the patient and select **Clinical**.
 2. Select **Diagnosis** mode and click the tooth. Diagnoses are picked
    only in the modal that opens — there is no catalog bar under the
-   chart in this mode.
+   chart in this mode. The tooth's info card stays closed while the
+   modal is open, so it never covers it.
 3. In the first step, choose a diagnosis from the catalog. If no diagnosis
    is selected, **Next** stays disabled.
 4. In the second step, select affected tooth surfaces. You can click the

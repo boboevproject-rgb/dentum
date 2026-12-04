@@ -39,11 +39,15 @@ const props = withDefaults(defineProps<{
   getGroupType?: (toothNumber: number) => string | null
   /** Teeth currently in an in-progress multi-tooth selection (range/free). */
   multiSelectedTeeth?: number[]
+  /** True while the chart shows a modal (diagnosis / surfaces / edit): the
+   *  tooth info card must stay closed so it never covers it. */
+  tooltipBlocked?: boolean
 }>(), {
   getGroupId: () => () => null,
   getGroupStatus: () => () => null,
   getGroupType: () => () => null,
-  multiSelectedTeeth: () => []
+  multiSelectedTeeth: () => [],
+  tooltipBlocked: false
 })
 
 const emit = defineEmits<{
@@ -53,6 +57,25 @@ const emit = defineEmits<{
   toothHover: [toothNumber: number | null]
   editTreatment: [treatment: ToothTreatmentView]
 }>()
+
+// Tooth info card, controlled. The same click that opens a chart modal
+// (diagnosis / surfaces) also toggles this popover; the tooth's click
+// handler runs first, so by the time the popover asks to open the chart
+// has already blocked it, and the watcher closes any card already open.
+// Clicks that open no modal keep showing the card (touch devices rely on it).
+const tooltipTooth = ref<number | null>(null)
+
+function setTooltipOpen(toothNumber: number, open: boolean) {
+  if (open) {
+    if (!props.tooltipBlocked) tooltipTooth.value = toothNumber
+  } else if (tooltipTooth.value === toothNumber) {
+    tooltipTooth.value = null
+  }
+}
+
+watch(() => props.tooltipBlocked, (blocked) => {
+  if (blocked) tooltipTooth.value = null
+})
 
 function isHighlighted(toothNumber: number): boolean {
   return props.highlightedTeeth.includes(toothNumber)
@@ -102,9 +125,11 @@ function isUpperTooth(toothNumber: number): boolean {
       :key="toothNum"
     >
       <UPopover
+        :open="tooltipTooth === toothNum"
         :open-delay="300"
         :close-delay="100"
         :ui="{ content: 'min-w-48 max-w-72' }"
+        @update:open="(open: boolean) => setTooltipOpen(toothNum, open)"
       >
         <div
           class="tooth-cell"

@@ -15,7 +15,8 @@ plan de tratamiento.
 1. Abre el paciente y entra en **Clínica**.
 2. Selecciona el modo **Diagnóstico** y pulsa el diente. Los
    diagnósticos se eligen solo en el modal que se abre: en este modo no
-   hay barra de catálogo bajo el odontograma.
+   hay barra de catálogo bajo el odontograma. La ficha del diente
+   permanece cerrada mientras el modal está abierto, para no taparlo.
 3. En el primer paso, elige un diagnóstico del catálogo. **Siguiente**
    permanece deshabilitado hasta seleccionar uno.
 4. En el segundo paso, marca las superficies afectadas. Puedes pulsar el

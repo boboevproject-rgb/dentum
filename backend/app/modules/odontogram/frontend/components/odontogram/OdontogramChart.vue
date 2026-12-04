@@ -146,6 +146,12 @@ let patientMutationSequence = 0
 
 // Treatment editing (per-tooth view — edit modal operates on single-tooth context).
 const showTreatmentEditModal = ref(false)
+// Any chart modal open → tooth info cards stay closed (they were opening on
+// top of the diagnosis/surface modal from the same click).
+const tooltipBlocked = computed(() =>
+  showSurfaceSelector.value || showTreatmentEditModal.value || showMultiToothConfirm.value
+  || showDeleteTreatmentConfirm.value
+)
 const editingTreatment = ref<ToothTreatmentView | null>(null)
 
 // Always show dual view
@@ -954,6 +960,7 @@ defineExpose({
                 :class="'status-' + upperMidlineBridgeStatus"
               />
               <ToothQuadrant
+                :tooltip-blocked="tooltipBlocked"
                 :teeth="teethLayout.upperRight"
                 :get-tooth-data="getToothData"
                 :get-treatments="getFilteredTreatments"
@@ -977,6 +984,7 @@ defineExpose({
               <div class="w-px bg-surface-sunken  mx-2" />
 
               <ToothQuadrant
+                :tooltip-blocked="tooltipBlocked"
                 :teeth="teethLayout.upperLeft"
                 :get-tooth-data="getToothData"
                 :get-treatments="getFilteredTreatments"
@@ -1013,6 +1021,7 @@ defineExpose({
                 :class="'status-' + lowerMidlineBridgeStatus"
               />
               <ToothQuadrant
+                :tooltip-blocked="tooltipBlocked"
                 :teeth="teethLayout.lowerRight"
                 :get-tooth-data="getToothData"
                 :get-treatments="getFilteredTreatments"
@@ -1036,6 +1045,7 @@ defineExpose({
               <div class="w-px bg-surface-sunken  mx-2" />
 
               <ToothQuadrant
+                :tooltip-blocked="tooltipBlocked"
                 :teeth="teethLayout.lowerLeft"
                 :get-tooth-data="getToothData"
                 :get-treatments="getFilteredTreatments"
