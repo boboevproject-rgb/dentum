@@ -22,6 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { currentClinic } = useClinic()
 
 // Flatten Treatment[] into per-tooth views and group by tooth number.
 const groupedByTooth = computed(() => {
@@ -37,7 +38,12 @@ const groupedByTooth = computed(() => {
   }
   return Array.from(groups.entries())
     .sort(([a], [b]) => a - b)
-    .map(([toothNumber, treatments]) => ({ toothNumber, treatments }))
+    .map(([toothNumber, treatments]) => ({
+      toothNumber,
+      treatments,
+      // Latest diagnosis on this tooth — the row shows when it was charted.
+      recordedAt: treatments.reduce((latest, v) => (v.recorded_at > latest ? v.recorded_at : latest), '')
+    }))
 })
 
 const generalConditions = computed<ToothTreatmentView[]>(() => [])
@@ -49,6 +55,16 @@ function getTreatmentLabel(treatment: ToothTreatmentView): string {
 function formatSurfaces(surfaces: string[] | undefined): string {
   if (!surfaces || surfaces.length === 0) return ''
   return `(${surfaces.join(', ')})`
+}
+
+/** recorded_at is an instant — render its calendar day in the clinic's zone. */
+function formatRecordedDate(iso: string): string {
+  return new Intl.DateTimeFormat(locale.value, {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: currentClinic.value?.timezone || undefined
+  }).format(new Date(iso))
 }
 
 function isHighlighted(toothNumber: number): boolean {
@@ -127,6 +143,13 @@ function isHighlighted(toothNumber: number): boolean {
             >·</span>
           </template>
         </div>
+        <time
+          v-if="group.recordedAt"
+          :datetime="group.recordedAt"
+          class="shrink-0 text-caption text-muted tnum"
+        >
+          {{ formatRecordedDate(group.recordedAt) }}
+        </time>
       </li>
     </ul>
 

@@ -28,6 +28,9 @@ plan de tratamiento.
    añadirlo a un plan. El profesional debe confirmar la acción; también
    se puede añadir un procedimiento manualmente.
 
+La lista **Diagnósticos registrados** muestra al final de cada fila la
+fecha del diagnóstico más reciente de ese diente.
+
 ## Planes de tratamiento
 
 La barra lateral del diagnóstico muestra una acción destacada para crear

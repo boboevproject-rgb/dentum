@@ -27,6 +27,9 @@ procedure to a treatment plan after clinician review.
    plan. A clinician must confirm this choice; manual procedure entry
    remains available.
 
+The **Registered diagnoses** list shows, at the end of each tooth row,
+the date the latest diagnosis on that tooth was recorded.
+
 ## Treatment plans
 
 The diagnosis sidebar shows one prominent action to create a plan or
