@@ -1,0 +1,244 @@
+name: Deploy production
+
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dentum-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Run full CI before deployment
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy to dentum.online
+    needs: checks
+    if: github.ref == 'refs/heads/production'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DENTUM_SSH_HOST: ${{ vars.DENTUM_SSH_HOST }}
+      DENTUM_SSH_USER: ${{ vars.DENTUM_SSH_USER }}
+      DENTUM_SSH_PORT: ${{ vars.DENTUM_SSH_PORT }}
+      DENTUM_SSH_PRIVATE_KEY: ${{ secrets.DENTUM_SSH_PRIVATE_KEY }}
+      DENTUM_SSH_KNOWN_HOSTS: ${{ secrets.DENTUM_SSH_KNOWN_HOSTS }}
+    steps:
+      - name: Check out the production commit
+        uses: actions/checkout@v5
+
+      - name: Configure pinned SSH access
+        shell: bash
+        run: |
+          set -euo pipefail
+          for value in DENTUM_SSH_HOST DENTUM_SSH_USER DENTUM_SSH_PORT DENTUM_SSH_PRIVATE_KEY DENTUM_SSH_KNOWN_HOSTS; do
+            if [[ -z "${!value}" ]]; then
+              echo "Missing GitHub variable or secret: $value" >&2
+              exit 1
+            fi
+          done
+
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DENTUM_SSH_PRIVATE_KEY" > "$HOME/.ssh/dentum_deploy"
+          printf '%s\n' "$DENTUM_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/dentum_deploy" "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/dentum_deploy" >/dev/null
+
+          cat >> "$HOME/.ssh/config" <<EOF
+          Host dentum-production
+            HostName $DENTUM_SSH_HOST
+            User $DENTUM_SSH_USER
+            Port $DENTUM_SSH_PORT
+            IdentityFile $HOME/.ssh/dentum_deploy
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile $HOME/.ssh/known_hosts
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+          ssh dentum-production 'printf "SSH connection ready\\n"'
+
+      - name: Package exact commit
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/dentum-${GITHUB_SHA}.tar.gz"
+          git archive --format=tar "$GITHUB_SHA" | gzip -1 > "$archive"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "release_sha=${GITHUB_SHA:0:8}" >> "$GITHUB_OUTPUT"
+          echo "archive_sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release source
+        shell: bash
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          RELEASE_SHA: ${{ steps.package.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          scp -F "$HOME/.ssh/config" "$ARCHIVE" "dentum-production:/tmp/dentum-${RELEASE_SHA}.tar.gz"
+
+      - name: Back up, build, activate, and verify
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ steps.package.outputs.release_sha }}
+          ARCHIVE_SHA256: ${{ steps.package.outputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          ssh -F "$HOME/.ssh/config" dentum-production "bash -s -- '$RELEASE_SHA' '$ARCHIVE_SHA256'" <<'REMOTE'
+          set -Eeuo pipefail
+
+          release_sha="$1"
+          archive_sha256="$2"
+          release_dir="/opt/dentalpin-release-${release_sha}"
+          archive="/tmp/dentum-${release_sha}.tar.gz"
+          backend_container="dentalpin-backend-1"
+          frontend_container="dentalpin-frontend-1"
+          docs_container="dentalpin-docs-1"
+
+          if [[ ! "$release_sha" =~ ^[0-9a-f]{8}$ || ! "$archive_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Invalid release identifier or archive checksum" >&2
+            exit 1
+          fi
+          active_dir="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$backend_container")"
+          case "$active_dir" in
+            /opt/dentalpin-release-*) ;;
+            *) echo "Unexpected active release directory: $active_dir" >&2; exit 1 ;;
+          esac
+          old_frontend_image="$(docker inspect --format '{{.Config.Image}}' "$frontend_container")"
+          old_version="${old_frontend_image##*:}"
+          if [[ -z "$old_version" || "$old_version" == "$old_frontend_image" ]]; then
+            echo "Could not read the active release image tag" >&2
+            exit 1
+          fi
+
+          if [[ "$active_dir" == "$release_dir" ]]; then
+            echo "Release ${release_sha} is already active; verifying it before treating this run as successful"
+            if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$backend_container")" == healthy \
+              && "$(docker inspect --format '{{.State.Health.Status}}' "$frontend_container")" == healthy \
+              && "$(docker inspect --format '{{.State.Health.Status}}' "$docs_container")" == healthy \
+              && curl --fail --silent --show-error --max-time 10 https://dentum.online/health >/dev/null \
+              && curl --fail --silent --show-error --max-time 10 https://dentum.online/health/ready >/dev/null \
+              && curl --fail --silent --show-error --max-time 15 https://dentum.online/ >/dev/null \
+              && curl --fail --silent --show-error --max-time 15 https://dentum.online/docs/ >/dev/null ]]; then
+              rm -f -- "$archive"
+              echo "Release ${release_sha} is already active and healthy"
+              docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+              exit 0
+            fi
+            echo "The requested release is active but failed a health check" >&2
+            exit 1
+          fi
+
+          if [[ -e "$release_dir" ]]; then
+            echo "Removing incomplete directory from an earlier attempt: $release_dir"
+            rm -rf -- "$release_dir"
+          fi
+
+          available_kb="$(df -Pk / | awk 'NR == 2 { print $4 }')"
+          if (( available_kb < 3 * 1024 * 1024 )); then
+            echo "Less than 3 GiB free on the server; refusing to build" >&2
+            exit 1
+          fi
+          docker builder prune --all --force --filter until=168h
+
+          install -d -m 700 "$release_dir"
+          printf '%s  %s\n' "$archive_sha256" "$archive" | sha256sum --check --status
+          tar -xzf "$archive" -C "$release_dir"
+          cp -a "$active_dir/.env" "$release_dir/.env"
+          chmod 600 "$release_dir/.env"
+
+          run_compose() {
+            local version="$1"
+            local directory="$2"
+            shift 2
+            (cd "$directory" && DENTUM_VERSION="$version" docker compose \
+              -p dentalpin \
+              -f docker-compose.prod.yml \
+              -f docker-compose.deploy.yml \
+              "$@")
+          }
+
+          echo "Building release ${release_sha} from ${release_dir}"
+          run_compose "$release_sha" "$release_dir" build backend frontend docs
+
+          echo "Creating database and storage backup before activation"
+          docker exec "$backend_container" python -m app.cli db backup --keep 100
+          latest_dump="$(docker exec "$backend_container" sh -lc 'ls -1t /app/storage/backups/full_*.dump | head -n 1')"
+          latest_storage="$(docker exec "$backend_container" sh -lc 'ls -1t /app/storage/backups/storage_*.tar.gz | head -n 1')"
+          test -n "$latest_dump"
+          test -n "$latest_storage"
+          docker exec "$backend_container" sh -lc "pg_restore --list '$latest_dump' >/dev/null"
+          docker exec "$backend_container" sh -lc "tar -tzf '$latest_storage' >/dev/null"
+
+          rollback() {
+            echo "Deployment health check failed; restoring release ${old_version}" >&2
+            run_compose "$old_version" "$active_dir" up -d --no-deps backend frontend docs || true
+          }
+
+          if ! run_compose "$release_sha" "$release_dir" up -d --no-deps backend frontend docs; then
+            rollback
+            exit 1
+          fi
+
+          healthy=0
+          for attempt in $(seq 1 60); do
+            backend_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$backend_container" 2>/dev/null || true)"
+            frontend_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$frontend_container" 2>/dev/null || true)"
+            docs_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$docs_container" 2>/dev/null || true)"
+            if [[ "$backend_health" == healthy && "$frontend_health" == healthy && "$docs_health" == healthy ]]; then
+              healthy=1
+              break
+            fi
+            sleep 3
+          done
+
+          if (( healthy == 0 )); then
+            docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+            rollback
+            exit 1
+          fi
+
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 10 https://dentum.online/health >/dev/null \
+              && curl --fail --silent --show-error --max-time 10 https://dentum.online/health/ready >/dev/null \
+              && curl --fail --silent --show-error --max-time 15 https://dentum.online/ >/dev/null \
+              && curl --fail --silent --show-error --max-time 15 https://dentum.online/docs/ >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+
+          if (( ready == 0 )); then
+            echo "Public health, readiness, site, or docs check failed" >&2
+            rollback
+            exit 1
+          fi
+
+          rm -f -- "$archive"
+          echo "Release ${release_sha} is healthy"
+          docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+          REMOTE
+
+      - name: Write deployment summary
+        if: success()
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ steps.package.outputs.release_sha }}
+        run: |
+          {
+            echo "## Production deployment complete"
+            echo
+            echo "- Release: `$RELEASE_SHA`"
+            echo "- Branch: `production`"
+            echo "- Server: https://dentum.online"
+            echo "- Verified: backend/frontend/docs health, API readiness, site, and docs routes"
+          } >> "$GITHUB_STEP_SUMMARY"
