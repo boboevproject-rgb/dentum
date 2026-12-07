@@ -3,7 +3,6 @@ name: Deploy production
 on:
   push:
     branches: [production]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -45,8 +44,9 @@ jobs:
           done
 
           install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$DENTUM_SSH_PRIVATE_KEY" > "$HOME/.ssh/dentum_deploy"
-          printf '%s\n' "$DENTUM_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          # Remove Windows CR bytes in case a rotated secret was entered from PowerShell.
+          printf '%s\n' "$DENTUM_SSH_PRIVATE_KEY" | tr -d '\r' > "$HOME/.ssh/dentum_deploy"
+          printf '%s\n' "$DENTUM_SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/dentum_deploy" "$HOME/.ssh/known_hosts"
           ssh-keygen -y -f "$HOME/.ssh/dentum_deploy" >/dev/null
 

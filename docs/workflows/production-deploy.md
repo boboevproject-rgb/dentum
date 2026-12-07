@@ -28,6 +28,5 @@ The workflow reads these repository variables and secrets:
 | `DENTUM_SSH_PRIVATE_KEY` | Secret | Private key used by GitHub Actions |
 | `DENTUM_SSH_KNOWN_HOSTS` | Secret | Pinned SSH host key; strict host checking stays enabled |
 
-`workflow_dispatch` is available for a manual rerun, and it is restricted to
-the `production` branch. The deploy job receives the SSH credential only after
-the reusable CI workflow succeeds.
+The deploy job receives the SSH credential only after the reusable CI
+workflow succeeds. Publishing new commits to any other branch does not deploy.
