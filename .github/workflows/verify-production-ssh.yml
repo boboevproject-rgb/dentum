@@ -1,0 +1,68 @@
+name: Verify production SSH
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Validate deployment credentials
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      DENTUM_SSH_HOST: ${{ vars.DENTUM_SSH_HOST }}
+      DENTUM_SSH_USER: ${{ vars.DENTUM_SSH_USER }}
+      DENTUM_SSH_PORT: ${{ vars.DENTUM_SSH_PORT }}
+      DENTUM_SSH_PRIVATE_KEY: ${{ secrets.DENTUM_SSH_PRIVATE_KEY }}
+      DENTUM_SSH_KNOWN_HOSTS: ${{ secrets.DENTUM_SSH_KNOWN_HOSTS }}
+    steps:
+      - name: Check secret format without printing secret values
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+
+          key = os.environ.get("DENTUM_SSH_PRIVATE_KEY", "")
+          has_cr = chr(13) in key
+          has_nul = chr(0) in key
+          has_utf8_bom = key.startswith(chr(0xfeff))
+          print(
+              "Key metadata:",
+              f"length={len(key)}",
+              f"openssh_header={key.startswith('-----BEGIN OPENSSH PRIVATE KEY-----')}",
+              f"openssh_footer={key.rstrip().endswith('-----END OPENSSH PRIVATE KEY-----')}",
+              f"contains_cr={has_cr}",
+              f"contains_nul={has_nul}",
+              f"contains_utf8_bom={has_utf8_bom}",
+          )
+          PY
+
+          for value in DENTUM_SSH_HOST DENTUM_SSH_USER DENTUM_SSH_PORT DENTUM_SSH_PRIVATE_KEY DENTUM_SSH_KNOWN_HOSTS; do
+            if [[ -z "${!value}" ]]; then
+              echo "Missing GitHub variable or secret: $value" >&2
+              exit 1
+            fi
+          done
+
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DENTUM_SSH_PRIVATE_KEY" | tr -d '\r' > "$HOME/.ssh/dentum_deploy"
+          printf '%s\n' "$DENTUM_SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/dentum_deploy" "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/dentum_deploy" >/dev/null
+
+          cat >> "$HOME/.ssh/config" <<EOF
+          Host dentum-production
+            HostName $DENTUM_SSH_HOST
+            User $DENTUM_SSH_USER
+            Port $DENTUM_SSH_PORT
+            IdentityFile $HOME/.ssh/dentum_deploy
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile $HOME/.ssh/known_hosts
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+          ssh dentum-production 'printf "SSH connection ready\\n"'
