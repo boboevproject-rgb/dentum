@@ -123,11 +123,11 @@ jobs:
             echo "Release ${release_sha} is already active; verifying it before treating this run as successful"
             if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$backend_container")" == healthy \
               && "$(docker inspect --format '{{.State.Health.Status}}' "$frontend_container")" == healthy \
-              && "$(docker inspect --format '{{.State.Health.Status}}' "$docs_container")" == healthy \
+              && "$(docker inspect --format '{{.State.Health.Status}}' "$docs_container")" == healthy ]] \
               && curl --fail --silent --show-error --max-time 10 https://dentum.online/health >/dev/null \
               && curl --fail --silent --show-error --max-time 10 https://dentum.online/health/ready >/dev/null \
               && curl --fail --silent --show-error --max-time 15 https://dentum.online/ >/dev/null \
-              && curl --fail --silent --show-error --max-time 15 https://dentum.online/docs/ >/dev/null ]]; then
+              && curl --fail --silent --show-error --max-time 15 https://dentum.online/docs/ >/dev/null; then
               rm -f -- "$archive"
               echo "Release ${release_sha} is already active and healthy"
               docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
