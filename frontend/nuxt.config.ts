@@ -173,6 +173,15 @@ export default defineNuxtConfig({
     }
   },
 
+  // Inter Variable is already bundled locally through @fontsource-variable/inter.
+  // Prevent @nuxt/fonts from trying to resolve it through a remote provider during
+  // production builds, which makes image builds depend on external font-service uptime.
+  fonts: {
+    families: [
+      { name: 'Inter Variable', provider: 'none' }
+    ]
+  },
+
   i18n: {
     locales: [
       { code: 'en', name: 'English', file: 'en.json' },
