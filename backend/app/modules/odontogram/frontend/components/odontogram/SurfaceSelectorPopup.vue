@@ -227,7 +227,12 @@ watch(() => props.open, (isOpen) => {
               : t('odontogram.selectSurfaces') }}
           </h3>
           <p class="text-caption text-subtle">
-            {{ t(`odontogram.treatments.types.${treatmentType}`) }} - {{ t('odontogram.tooth') }} {{ toothNumber }}
+            <!-- Before a diagnosis is picked treatmentType is only the chart's
+                 placeholder default, so name just the tooth. -->
+            <template v-if="!diagnosisMode || selectedTreatment">
+              {{ t(`odontogram.treatments.types.${treatmentType}`) }} -
+            </template>
+            {{ t('odontogram.tooth') }} {{ toothNumber }}
           </p>
         </div>
       </div>
@@ -512,6 +517,7 @@ watch(() => props.open, (isOpen) => {
           <UButton
             v-if="diagnosisMode && !diagnosisStep"
             color="primary"
+            variant="solid"
             trailing-icon="i-lucide-arrow-right"
             :disabled="!selectedTreatment"
             data-testid="diagnosis-next"
@@ -522,6 +528,7 @@ watch(() => props.open, (isOpen) => {
           <UButton
             v-else
             color="primary"
+            variant="solid"
             :disabled="diagnosisMode ? !selectedTreatment : selectedSurfaces.length === 0"
             @click="handleConfirm"
           >

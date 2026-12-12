@@ -8,7 +8,6 @@
 
 import type { ToothTreatmentView, Treatment } from '~~/app/types'
 import { getTreatmentDisplayName, viewForTooth } from '~~/app/utils/treatmentView'
-import { parseDateOnly } from '~~/app/utils/wallClock'
 
 const props = defineProps<{
   conditions: Treatment[]
@@ -23,6 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { currentClinic } = useClinic()
 
 // Flatten Treatment[] into per-tooth views and group by tooth number.
 const groupedByTooth = computed(() => {
@@ -54,7 +54,12 @@ function formatSurfaces(surfaces: string[] | undefined): string {
 
 function formatDate(dateString: string | null | undefined): string {
   if (!dateString) return ''
-  return parseDateOnly(dateString).toLocaleDateString(locale.value)
+  return new Intl.DateTimeFormat(locale.value, {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: currentClinic.value?.timezone || undefined
+  }).format(new Date(dateString))
 }
 
 function isHighlighted(toothNumber: number): boolean {

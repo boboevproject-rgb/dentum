@@ -11,9 +11,9 @@ La configuración se organiza por áreas de la clínica. En un teléfono, esta
 pantalla permite elegir una categoría. En un ordenador, Dentum abre la primera
 categoría disponible para tu cuenta.
 
-Abre Configuración con el botón con texto situado al final de la barra lateral.
-En un teléfono, abre primero el menú; el mismo botón aparece al final del
-panel. Usa el botón de paleta de la barra superior para elegir Azul clínico,
+Abre Configuración desde la barra lateral: es una entrada normal de la
+sección **Gestión**, debajo de Informes. En un teléfono, abre primero el menú;
+la entrada está en la misma sección del panel. Usa el botón de paleta de la barra superior para elegir Azul clínico,
 Menta, Lavanda o Coral. El color elegido se guarda en este navegador y funciona
 con el modo claro u oscuro.
 

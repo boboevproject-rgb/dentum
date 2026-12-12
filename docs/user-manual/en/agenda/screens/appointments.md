@@ -159,3 +159,8 @@ present; clicking while a value is missing highlights the incomplete
 fields without sending a request. The optional assistant list includes
 only active members of this clinic with an assistant role. A user from
 another clinic cannot be assigned through the API.
+
+**Date** opens a calendar: pick a day (or **Today**) and press
+**Apply**. **Start time** is a searchable list of slots in the clinic's
+slot length; a time set off the grid (a card dragged to 09:10) stays in
+the list.

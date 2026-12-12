@@ -13,7 +13,10 @@ plan de tratamiento.
 ## Registrar un diagnóstico
 
 1. Abre el paciente y entra en **Clínica**.
-2. Selecciona el modo **Diagnóstico** y pulsa el diente.
+2. Selecciona el modo **Diagnóstico** y pulsa el diente. Los
+   diagnósticos se eligen solo en el modal que se abre: en este modo no
+   hay barra de catálogo bajo el odontograma. La ficha del diente
+   permanece cerrada mientras el modal está abierto, para no taparlo.
 3. En el primer paso, elige un diagnóstico del catálogo. **Siguiente**
    permanece deshabilitado hasta seleccionar uno.
 4. En el segundo paso, marca las superficies afectadas. Puedes pulsar el
@@ -24,6 +27,9 @@ plan de tratamiento.
    tiene un procedimiento recomendado, la aplicación pregunta si deseas
    añadirlo a un plan. El profesional debe confirmar la acción; también
    se puede añadir un procedimiento manualmente.
+
+La lista **Diagnósticos registrados** muestra al final de cada fila la
+fecha del diagnóstico más reciente de ese diente.
 
 ## Planes de tratamiento
 

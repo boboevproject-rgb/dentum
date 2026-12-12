@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- ui: the appointment modal's date and start time use the shared Untitled UI-style `DatePickerField` (calendar popover with Today / Cancel / Apply) and `TimePickerField` (searchable slot list in the clinic's slot length; an off-grid time stays selectable) instead of native inputs, which offered no picker in Safari.
+- ui: the appointment modal's Save is a solid primary button; its disabled look comes from the host's global disabled-button style.
 - ui: appointment validation now allows a disabled-looking save action to reveal missing required fields, marks them invalid accessibly, and still prevents incomplete requests; the assistant selector remains validated against clinic membership server-side.
 - fix(i18n): closed-clinic / off-duty tooltips and the appointment duration options used hardcoded Spanish / English text; now `appointments.freeSlots.*` and `common.durationMinutes`.
 

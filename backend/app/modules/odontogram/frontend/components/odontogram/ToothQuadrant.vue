@@ -57,6 +57,23 @@ const emit = defineEmits<{
   editTreatment: [treatment: ToothTreatmentView]
 }>()
 
+// Control the popover so a click that opens the diagnosis/surface dialog
+// cannot leave a tooth card floating over that dialog. This also works on
+// touch devices, where the popover is opened explicitly rather than by hover.
+const tooltipTooth = ref<number | null>(null)
+
+function setTooltipOpen(toothNumber: number, open: boolean) {
+  if (open) {
+    if (!props.suspendTooltips) tooltipTooth.value = toothNumber
+  } else if (tooltipTooth.value === toothNumber) {
+    tooltipTooth.value = null
+  }
+}
+
+watch(() => props.suspendTooltips, (suspended) => {
+  if (suspended) tooltipTooth.value = null
+})
+
 function isHighlighted(toothNumber: number): boolean {
   return props.highlightedTeeth.includes(toothNumber)
 }
@@ -105,10 +122,11 @@ function isUpperTooth(toothNumber: number): boolean {
       :key="toothNum"
     >
       <UPopover
-        :open="suspendTooltips ? false : undefined"
+        :open="tooltipTooth === toothNum"
         :open-delay="300"
         :close-delay="100"
         :ui="{ content: 'z-40 min-w-48 max-w-72' }"
+        @update:open="(open: boolean) => setTooltipOpen(toothNum, open)"
       >
         <div
           class="tooth-cell"
@@ -194,7 +212,8 @@ function isUpperTooth(toothNumber: number): boolean {
 }
 
 .tooth-cell-dual {
-  height: 160px;
+  height: auto;
+  min-height: 160px;
 }
 
 /* Subtle underline for any tooth that belongs to a group */

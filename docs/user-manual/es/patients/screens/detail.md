@@ -47,9 +47,13 @@ también deep-links — un click llega al detalle.
     odontograma en modo diagnóstico.
   - **Historial médico** *(patients_clinical)* — alergias,
     enfermedades sistémicas, medicación. Click → editar historial.
-  - **Acciones rápidas** *(patients)* — Cita, Presupuesto, Documento
-    y el slot `patient.summary.actions` para módulos hermanos
-    (recalls *Set recall*, notificaciones, etc.).
+
+  Las acciones de módulos hermanos (recalls *Set recall*, prescriptions
+  *Nueva receta*) se muestran como una fila de botones encima de las
+  tarjetas, vía el slot `patient.summary.actions`.
+- **Datos** — datos personales, de contacto y administrativos, más las
+  tarjetas que aportan los módulos por el slot `patient.info.cards`
+  (preferencias de notificación).
 - **Pestañas** — Datos, Clínica, Administración, Galería, Histórico.
   En Clínica y Administración el sub-nav es un pill-bar con todos los
   modos visibles desde el primer momento (Diagnóstico · Planes ·
@@ -122,7 +126,7 @@ está activo:
 
 ## Preferencias de notificación
 
-La tarjeta de resumen lleva preferencias por paciente y canal: canal
+Una tarjeta de la pestaña **Datos** lleva preferencias por paciente y canal: canal
 preferido (email, WhatsApp o SMS), interruptor de SMS (solo se envía
 con opt-in) e idioma. `do_not_contact` prevalece sobre todo.
 

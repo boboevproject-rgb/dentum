@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ui: the Summary tab no longer shows the Quick actions card (`QuickActionsCard.vue` removed); the `patient.summary.actions` slot (recalls *Set recall*, prescriptions *New prescription*) now renders as a button row above the Summary cards. New slot `patient.info.cards` renders module cards in the Info tab, above the danger zone. Ctx `{ patient }`.
 - fix(#802): the personal info card shows "Prefer not to say" instead of the raw key `patients.gender.prefer_not_say`. The card and the sticky header now share one mapping from stored value to i18n key.
 
 - fix: `PUT /patients/{id}` and `/extended` with `status` wrote the column directly, so `archived` and `active` skipped `patient.archived` / `patient.restored`: documents were neither archived nor restored, and imaging studies were not archived. They now go through `archive_patient` / `restore_patient`. Any other value answers 422 instead of being stored, and `null` leaves the status unchanged instead of answering 500. A status-only update no longer also publishes `patient.updated`.

@@ -142,6 +142,7 @@ test.describe('patient detail', () => {
     // The modal already explains the diagnosis step in its content. Keep the
     // old extra "Diagnosis" pill absent so it does not duplicate the heading.
     await expect(diagnosisDialog.locator('.treatment-bar .diagnosis-mode-indicator')).toHaveCount(0)
+    await expect(chart.locator('.treatment-bar')).toHaveCount(0)
     const nextStep = diagnosisDialog.getByTestId('diagnosis-next')
     await expect(nextStep).toBeDisabled()
     await diagnosisDialog.locator('.treatment-bar .treatment-btn').first().click()

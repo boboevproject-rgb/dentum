@@ -1386,6 +1386,12 @@
     "deleteFailed": "Nem sikerült törölni"
   },
   "common": {
+    "apply": "Alkalmaz",
+    "selectDate": "Dátum kiválasztása",
+    "selectTime": "Időpont kiválasztása",
+    "previousMonth": "Előző hónap",
+    "nextMonth": "Következő hónap",
+    "searchTime": "Időpont keresése…",
     "andMore": "+{count} további",
     "save": "Mentés",
     "add": "Hozzáadás",

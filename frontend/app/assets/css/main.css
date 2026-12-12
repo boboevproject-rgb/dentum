@@ -435,3 +435,27 @@ body {
 [data-radix-popper-content-wrapper] {
   z-index: 9999 !important;
 }
+
+/* ============================================================================
+   Disabled buttons — Untitled UI pattern (neutral surface, muted text, no
+   shadow). Nuxt UI only drops opacity to 75% and keeps the colour, so a
+   disabled primary button reads as enabled. Unlayered on purpose so it wins
+   over the theme's `disabled:bg-*` utilities.
+   ============================================================================ */
+
+/* A loading button is disabled too, but keeps its colour + spinner.
+   Switches / checkboxes / radios share data-slot="base" but must keep their
+   checked colour, or on and off look the same. */
+:is(button, a)[data-slot="base"]:not([role="switch"], [role="checkbox"], [role="radio"]):is(:disabled, [aria-disabled="true"]):not(:has(.animate-spin)) {
+  opacity: 1;
+  cursor: not-allowed;
+  color: var(--color-text-disabled);
+  background-color: var(--color-surface-muted);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+/* ghost / link variants stay transparent, like Untitled UI tertiary buttons */
+:is(button, a)[data-slot="base"][class*="disabled:bg-transparent"]:is(:disabled, [aria-disabled="true"]):not(:has(.animate-spin)) {
+  background-color: transparent;
+  box-shadow: none;
+}

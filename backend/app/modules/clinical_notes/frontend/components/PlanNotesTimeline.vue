@@ -325,9 +325,10 @@ watch(() => props.planId, refresh, { immediate: true })
       <UButton
         v-if="canWrite && !composerOpen"
         icon="i-lucide-plus"
-        size="sm"
+        size="lg"
         variant="soft"
         color="secondary"
+        block
         @click="startNew"
       >
         {{ t('clinicalNotes.timeline.addPlanNote') }}

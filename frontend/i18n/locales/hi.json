@@ -1386,6 +1386,12 @@
     "deleteFailed": "हटाने में विफल"
   },
   "common": {
+    "apply": "लागू करें",
+    "selectDate": "तारीख चुनें",
+    "selectTime": "समय चुनें",
+    "previousMonth": "पिछला महीना",
+    "nextMonth": "अगला महीना",
+    "searchTime": "समय खोजें…",
     "andMore": "+{count} और",
     "save": "सहेजें",
     "add": "जोड़ें",

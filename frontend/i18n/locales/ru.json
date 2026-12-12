@@ -1386,6 +1386,12 @@
     "deleteFailed": "Не удалось удалить"
   },
   "common": {
+    "apply": "Применить",
+    "selectDate": "Выберите дату",
+    "selectTime": "Выберите время",
+    "previousMonth": "Предыдущий месяц",
+    "nextMonth": "Следующий месяц",
+    "searchTime": "Поиск времени…",
     "andMore": "+ ещё {count}",
     "save": "Сохранить",
     "add": "Добавить",
