@@ -3,9 +3,9 @@ name: CI
 on:
   workflow_call:
   push:
-    branches: [main, develop, ru-locale, "codex/**"]
+    branches: [main, develop, ru-locale, "codex/**", "feat/**"]
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, production]
 
 jobs:
   backend-lint:
