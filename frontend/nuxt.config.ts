@@ -214,14 +214,18 @@ export default defineNuxtConfig({
     }
   },
 
-  // Pre-bundle every `i-lucide-*` icon referenced in source into the client
-  // bundle. Without this, @nuxt/icon fetches icons lazily per-name on client
-  // navigation, which causes the sidebar to briefly render a stale / wrong
-  // icon (e.g. the settings cog showing up next to "Pacientes") until the
-  // real icon resolves.
+  // Production routes /api/* to FastAPI. Keep dynamically selected icons
+  // on the Nuxt origin and include the mounted layers in the build scan.
   icon: {
+    localApiEndpoint: '/_dentum_icons',
+    fallbackToApi: false,
     clientBundle: {
-      scan: true,
+      scan: {
+        globInclude: [
+          'app/**/*.{vue,ts,jsx,tsx,md,mdc,mdx}',
+          ...moduleLayers.map(layer => `${layer}/**/*.{vue,ts,jsx,tsx}`)
+        ]
+      },
       sizeLimitKb: 512
     }
   }

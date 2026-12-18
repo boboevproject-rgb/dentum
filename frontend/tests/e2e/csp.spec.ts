@@ -10,6 +10,15 @@ import { login } from './_fixtures'
 const VIOLATION = /Content Security Policy|Refused to (load|execute|apply|connect|frame)/i
 
 test.describe('content security policy', () => {
+  test('Nuxt serves schedule icons outside the clinical API prefix', async ({ request }) => {
+    const icons = ['calendar-search', 'columns-3', 'filter-x']
+    const response = await request.get('/_dentum_icons/lucide.json', { params: { icons: icons.join(',') } })
+    expect(response.status()).toBe(200)
+    const collection = await response.json()
+    expect(collection.prefix).toBe('lucide')
+    for (const icon of icons) expect(collection.icons[icon]?.body).toBeTruthy()
+  })
+
   test('policy header is present on documents', async ({ request }) => {
     const res = await request.get('/login')
     const enforced = res.headers()['content-security-policy']
@@ -24,6 +33,12 @@ test.describe('content security policy', () => {
 
   test('login page and dashboard render without violations', async ({ page }) => {
     const violations: string[] = []
+    page.on('request', (request) => {
+      const { hostname, pathname } = new URL(request.url())
+      if (pathname.startsWith('/api/_nuxt_icon/') || hostname === 'api.iconify.design') {
+        violations.push(`Unexpected icon request to ${hostname}${pathname}`)
+      }
+    })
     page.on('console', (msg) => {
       if (VIOLATION.test(msg.text())) violations.push(msg.text())
     })
