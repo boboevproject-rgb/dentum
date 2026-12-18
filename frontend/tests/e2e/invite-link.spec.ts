@@ -37,7 +37,11 @@ test.describe('invite link', () => {
     await page.locator('input[name="passwordConfirm"]').fill('Invitee12345')
     await page.getByRole('button', { name: /guardar y entrar|save and sign in/i }).click()
     await page.waitForURL(u => u.pathname === '/', { timeout: 15_000 })
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(/Invitada/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Dentist schedule|Agenda del dentista/i)
+    await page.getByRole('button', { name: /My profile|Mi perfil/i }).click()
+    const profile = page.getByRole('dialog')
+    await expect(profile.getByText('Invitada E2E', { exact: true })).toBeVisible()
+    await expect(profile.getByText(EMAIL, { exact: true })).toBeVisible()
 
     // Link is single use
     await page.goto(url)
