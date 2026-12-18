@@ -16,6 +16,7 @@
  *   string         → ?key=value          (debounced when key === searchKey)
  *   string[]       → ?key=v1,v2,v3       (omitted when empty)
  *   boolean        → ?key=1              (omitted when false / null / undefined)
+ *   nullableBooleans → 1 / 0 / omitted for null
  *   null/undefined → key omitted
  *
  * Cross-module filters (e.g. ``with_debt``, ``payment_status``) live in
@@ -44,6 +45,7 @@ export interface ResolvedQuery<F extends FiltersBag> {
 export interface ListQueryConfig<F extends FiltersBag, R> {
   /** Default filter state when the URL is empty. */
   defaults: F
+  nullableBooleans?: readonly (keyof F & string)[]
   /** Page size (clamped 1–100). Default 20. */
   pageSize?: number
   /** Allowed sort fields. The frontend just enforces a closed set. */
@@ -84,7 +86,8 @@ function serialize(value: FilterPrimitive): string | null {
 
 function parseInto<F extends FiltersBag>(
   defaults: F,
-  query: Record<string, string | string[] | null | undefined>
+  query: Record<string, string | string[] | null | undefined>,
+  nullableBooleans: readonly string[] = []
 ): F {
   // Internally we treat the bag as a plain dict — the generic ``F`` is
   // only there to retain the page-declared filter shape for callers.
@@ -96,7 +99,10 @@ function parseInto<F extends FiltersBag>(
     const value = Array.isArray(raw) ? raw[raw.length - 1] : raw
     if (value === undefined || value === null) continue
     const def = defaultsDict[key]
-    if (typeof def === 'boolean') {
+    if (nullableBooleans.includes(key)) {
+      if (value === '1' || value === 'true') out[key] = true
+      if (value === '0' || value === 'false') out[key] = false
+    } else if (typeof def === 'boolean') {
       out[key] = value === '1' || value === 'true'
     } else if (Array.isArray(def)) {
       out[key] = value === '' ? [] : value.split(',').filter(Boolean)
@@ -120,15 +126,25 @@ export function useListQuery<F extends FiltersBag, R>(
   const searchKey = cfg.searchKey
   const debounceMs = cfg.searchDebounce ?? 300
 
-  // ---- State -----------------------------------------------------------
-  const filters = ref<F>(parseInto(cfg.defaults, route.query as Record<string, string | string[]>))
-  const page = ref<number>(Number(route.query.page) > 0 ? Number(route.query.page) : 1)
-  const pageSize = ref<number>(pageSizeVal)
-  const sort = ref<string>(
-    cfg.sortable.includes(String(route.query.sort).split(':')[0] ?? '')
-      ? String(route.query.sort)
+  function parsePage(raw: unknown) {
+    const n = Number(raw)
+    return Number.isSafeInteger(n) && n > 0 ? n : 1
+  }
+
+  function parseSort(raw: unknown) {
+    if (typeof raw !== 'string') return cfg.defaultSort
+    const [field, direction, ...rest] = raw.split(':')
+    return field && cfg.sortable.includes(field) && !rest.length
+      && (!direction || direction === 'asc' || direction === 'desc')
+      ? raw
       : cfg.defaultSort
-  )
+  }
+
+  // ---- State -----------------------------------------------------------
+  const filters = ref<F>(parseInto(cfg.defaults, route.query as Record<string, string | string[]>, cfg.nullableBooleans))
+  const page = ref<number>(parsePage(route.query.page))
+  const pageSize = ref<number>(pageSizeVal)
+  const sort = ref<string>(parseSort(route.query.sort))
   const rows = ref<R[]>([]) as Ref<R[]>
   const total = ref<number>(0)
   const isLoading = ref<boolean>(false)
@@ -141,7 +157,9 @@ export function useListQuery<F extends FiltersBag, R>(
     const next: Record<string, string> = {}
     const defaultsDict = cfg.defaults as Record<string, unknown>
     for (const [k, v] of Object.entries(filters.value)) {
-      const s = serialize(v as FilterPrimitive)
+      const s = v === false && cfg.nullableBooleans?.includes(k as keyof F & string)
+        ? '0'
+        : serialize(v as FilterPrimitive)
       if (s !== null) {
         next[k] = s
       } else if (serialize(defaultsDict[k] as FilterPrimitive) !== null) {
@@ -215,9 +233,11 @@ export function useListQuery<F extends FiltersBag, R>(
   // Filter changes reset to page 1 — but the reset is deferred into the
   // debounced URL push so a fast typist produces one URL change / fetch,
   // not one per keystroke.
+  let readingUrl = false
   function resetPageAndPush() {
-    page.value = 1
-    pushUrl()
+    if (readingUrl) return
+    if (page.value !== 1) page.value = 1
+    else pushUrl()
   }
   function scheduleResetAndPush() {
     if (debounceTimer) clearTimeout(debounceTimer)
@@ -226,13 +246,16 @@ export function useListQuery<F extends FiltersBag, R>(
   watch(
     filters,
     () => {
+      if (readingUrl) return
       if (searchKey) scheduleResetAndPush()
       else resetPageAndPush()
     },
-    { deep: true }
+    { deep: true, flush: 'sync' }
   )
-  watch(page, pushUrl)
-  watch(sort, resetPageAndPush)
+  watch(page, () => {
+    if (!readingUrl) pushUrl()
+  }, { flush: 'sync' })
+  watch(sort, resetPageAndPush, { flush: 'sync' })
 
   // React to URL changes (push from state above, or external nav).
   function shallowEqualFilters(a: F, b: F): boolean {
@@ -255,16 +278,17 @@ export function useListQuery<F extends FiltersBag, R>(
   watch(
     () => route.query,
     (q) => {
-      const parsed = parseInto(cfg.defaults, q as Record<string, string | string[]>)
-      if (!shallowEqualFilters(parsed, filters.value)) filters.value = parsed
-      const nextPage = Number(q.page) > 0 ? Number(q.page) : 1
-      if (nextPage !== page.value) page.value = nextPage
-      const nextSort = (q.sort as string) || cfg.defaultSort
-      if (
-        cfg.sortable.includes((nextSort.split(':')[0] ?? '') as string)
-        && nextSort !== sort.value
-      ) {
-        sort.value = nextSort
+      // A back/forward navigation can change both filters and page.
+      // Do not let a watcher rewrite the destination to the first page.
+      if (debounceTimer) clearTimeout(debounceTimer)
+      const parsed = parseInto(cfg.defaults, q as Record<string, string | string[]>, cfg.nullableBooleans)
+      readingUrl = true
+      try {
+        if (!shallowEqualFilters(parsed, filters.value)) filters.value = parsed
+        page.value = parsePage(q.page)
+        sort.value = parseSort(q.sort)
+      } finally {
+        readingUrl = false
       }
       refresh()
     },

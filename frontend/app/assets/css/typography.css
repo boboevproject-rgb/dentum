@@ -5,9 +5,10 @@
 
 @layer utilities {
   .text-display {
-    font-size: 28px;
+    font-size: clamp(1.45rem, 2vw, 1.875rem);
     line-height: 1.15;
-    letter-spacing: -0.4px;
+    letter-spacing: -0.035em;
+    overflow-wrap: anywhere;
     font-weight: 700;
   }
 

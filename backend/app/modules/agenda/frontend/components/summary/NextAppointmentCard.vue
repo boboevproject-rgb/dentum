@@ -8,6 +8,7 @@
  * with day-relative formatting.
  */
 import type { Appointment, PaginatedResponse, PatientExtended } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 import { clinicToday, parseWallClock } from '~~/app/utils/wallClock'
 import { clinicDayOffset } from '../../utils/date'
 
@@ -19,6 +20,7 @@ const props = defineProps<{ ctx: Ctx }>()
 
 const { t, locale } = useI18n()
 const api = useApi()
+const { can } = usePermissions()
 const { currentClinic } = useClinic()
 
 const patientId = computed(() => props.ctx.patient.id)
@@ -45,7 +47,7 @@ const upcoming = computed<Appointment | null>(() => {
   const now = Date.now()
   const list = data.value?.data ?? []
   const future = list
-    .filter(a => new Date(a.start_time).getTime() > now && a.status !== 'cancelled')
+    .filter(a => new Date(a.start_time).getTime() > now && ['scheduled', 'confirmed', 'checked_in', 'in_treatment'].includes(a.status))
     .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
   return future[0] ?? null
 })
@@ -80,10 +82,10 @@ const href = computed(() => {
     // Empty state — drop the user on the agenda with `patient_id` in
     // the URL so the create modal pre-fills the patient picker the
     // moment they pick a free slot. No auto-open.
-    return `/appointments?patient_id=${patientId.value}`
+    return can(PERMISSIONS.appointments.write) ? `/appointments?patient_id=${patientId.value}` : undefined
   }
   const date = upcoming.value.start_time.split('T')[0]
-  return `/appointments?highlight=${upcoming.value.id}&date=${date}`
+  return `/appointments?highlight=${upcoming.value.id}&date=${date}&open=1`
 })
 
 const severity = computed<'neutral' | 'info' | 'success'>(() => {
@@ -131,7 +133,7 @@ const professionalName = computed(() => {
     </div>
 
     <template #footer>
-      <span>{{ upcoming ? t('patientDetail.openAppointment', 'Abrir cita') : t('patientDetail.scheduleAppointment', 'Agendar') }}</span>
+      <span v-if="upcoming || can(PERMISSIONS.appointments.write)">{{ upcoming ? t('patientDetail.openAppointment', 'Abrir cita') : t('patientDetail.scheduleAppointment', 'Agendar') }}</span>
     </template>
   </SummaryCard>
 </template>

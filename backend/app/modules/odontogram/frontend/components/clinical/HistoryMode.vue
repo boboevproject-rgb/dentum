@@ -15,7 +15,12 @@ const props = defineProps<{
   patientId: string
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const { currentClinic } = useClinic()
+// Compare instants in the same calendar as the clinic's timeline.
+const clinicDate = computed(() => new Intl.DateTimeFormat('sv-SE', {
+  timeZone: currentClinic.value?.timezone || 'UTC'
+}))
 
 // ============================================================================
 // Composables
@@ -27,7 +32,12 @@ const {
   timelineLoading,
   isViewingHistory,
   historicalTreatments,
-  treatments,
+  displayTeeth,
+  displayTreatments,
+  timelineError,
+  error,
+  treatmentsError,
+  fetchOdontogram,
   fetchTimeline,
   fetchOdontogramAtDate,
   fetchTreatments,
@@ -39,7 +49,8 @@ const {
 // State
 // ============================================================================
 
-const loading = ref(false)
+const loading = ref(true)
+const requestedDate = ref<string | null>(null)
 const historyData = ref<OdontogramHistoryEntry[]>([])
 const historyLoading = ref(false)
 
@@ -50,52 +61,52 @@ const historyLoading = ref(false)
 // Format viewing date for display
 const formattedViewingDate = computed(() => {
   if (!viewingDate.value) return t('common.today')
-  return parseDateOnly(viewingDate.value).toLocaleDateString()
+  return parseDateOnly(viewingDate.value).toLocaleDateString(locale.value, { dateStyle: 'long' })
 })
 
 // Changes at the currently selected date
 const changesAtDate = computed(() => {
   if (!viewingDate.value) return []
 
-  // Filter treatments that were recorded or performed on the viewing date
-  return historicalTreatments.value.filter((treatment) => {
-    const recordedDate = treatment.recorded_at?.split('T')[0]
-    const performedDate = treatment.performed_at?.split('T')[0]
-    return recordedDate === viewingDate.value || performedDate === viewingDate.value
-  })
+  return historicalTreatments.value.filter(treatment =>
+    [treatment.recorded_at, treatment.performed_at].some(instant =>
+      instant && clinicDate.value.format(new Date(instant)) === viewingDate.value
+    )
+  )
 })
 
 // ============================================================================
 // Lifecycle
 // ============================================================================
 
-onMounted(async () => {
+onMounted(loadTimeline)
+
+async function loadTimeline() {
+  loading.value = true
+  await fetchTimeline(props.patientId)
+  const mostRecent = timelineDates.value.at(-1)
+  if (mostRecent) await handleDateChange(mostRecent.date)
+  loading.value = false
+}
+
+async function handleDateChange(date: string | null) {
+  requestedDate.value = date
   loading.value = true
   try {
-    await Promise.all([
-      fetchTimeline(props.patientId),
-      fetchTreatments(props.patientId)
-    ])
-    // If there are dates, select the most recent one by default
-    const mostRecent = timelineDates.value.at(-1)
-    if (mostRecent) {
-      await fetchOdontogramAtDate(props.patientId, mostRecent.date)
+    if (date) {
+      await fetchOdontogramAtDate(props.patientId, date)
+    } else {
+      returnToCurrentView()
+      await Promise.all([fetchOdontogram(props.patientId), fetchTreatments(props.patientId)])
     }
   } finally {
     loading.value = false
   }
-})
+}
 
-// ============================================================================
-// Methods
-// ============================================================================
-
-async function handleDateChange(date: string | null) {
-  if (date) {
-    await fetchOdontogramAtDate(props.patientId, date)
-  } else {
-    returnToCurrentView()
-  }
+function retry() {
+  if (!timelineDates.value.length) return loadTimeline()
+  return handleDateChange(requestedDate.value)
 }
 
 async function onHistoryExpanded(expanded: boolean) {
@@ -121,6 +132,14 @@ async function onHistoryExpanded(expanded: boolean) {
       />
     </div>
 
+    <UAlert
+      v-else-if="timelineError || (!viewingDate && (error || treatmentsError))"
+      color="error"
+      icon="i-lucide-triangle-alert"
+      variant="subtle"
+      :title="t('odontogram.messages.loadError')"
+      :actions="[{ label: t('common.retry'), variant: 'soft', color: 'error', onClick: retry }]"
+    />
     <template v-else>
       <!-- No history available -->
       <UCard v-if="timelineDates.length === 0">
@@ -184,6 +203,7 @@ async function onHistoryExpanded(expanded: boolean) {
           <OdontogramChart
             :patient-id="patientId"
             mode="view-only"
+            :snapshot="{ teeth: displayTeeth, treatments: displayTreatments }"
           />
         </UCard>
 
@@ -200,12 +220,12 @@ async function onHistoryExpanded(expanded: boolean) {
         </UCard>
 
         <!-- Treatment list -->
-        <TreatmentListSection :treatments="treatments" />
+        <TreatmentListSection :treatments="displayTreatments" />
 
         <!-- Change history -->
         <ChangeHistorySection
           :history="historyData"
-          :treatments="treatments"
+          :treatments="displayTreatments"
           :loading="historyLoading"
           @update:expanded="onHistoryExpanded"
         />

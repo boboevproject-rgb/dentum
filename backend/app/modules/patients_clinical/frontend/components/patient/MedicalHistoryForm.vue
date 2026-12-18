@@ -194,37 +194,49 @@ const surgeryNameField = useNameField(
   'patients_clinical.medical_history.surgery_name', 'surgery', newSurgery, 'patients.medicalHistory.procedure'
 )
 
+// A filled row must not disappear when Save is clicked before the adjacent +.
+function addPendingEntries() {
+  addAllergy()
+  addMedication()
+  addDisease()
+  addSurgery()
+}
+
+defineExpose({ addPendingEntries })
+
 function handleSave() {
+  addPendingEntries()
   emit('save')
 }
 </script>
 
 <template>
-  <div class="medical-history-form space-y-6">
+  <div class="medical-history-form space-y-3">
     <!-- Allergies Section -->
     <UAccordion
-      :items="[{ label: t('patients.medicalHistory.allergies'), icon: 'i-lucide-alert-triangle', defaultOpen: true, slot: 'allergies' }]"
-      :ui="{ item: 'border rounded-lg mb-2' }"
+      default-value="0"
+      :items="[{ label: t('patients.medicalHistory.allergies'), icon: 'i-lucide-alert-triangle', slot: 'allergies' }]"
+      :ui="{ item: 'border border-default rounded-xl px-3', trigger: 'min-h-11 text-sm font-semibold' }"
     >
       <template #allergies>
-        <div class="p-4 space-y-4">
+        <div class="pb-3 space-y-3">
           <!-- Existing allergies -->
           <div
             v-for="(allergy, index) in localData.allergies"
             :key="index"
-            class="flex items-center gap-2 p-2 bg-surface-muted rounded"
+            class="flex flex-wrap items-center gap-2 p-2 bg-surface-muted rounded"
           >
             <UBadge
               :color="allergy.severity === 'critical' ? 'error' : allergy.severity === 'high' ? 'warning' : 'info'"
               size="xs"
             >
-              {{ allergy.severity }}
+              {{ t('patients.medicalHistory.severity.' + allergy.severity) }}
             </UBadge>
             <span class="flex-1 font-medium">{{ allergy.name }}</span>
             <span
               v-if="allergy.type"
               class="text-caption text-subtle"
-            >{{ allergy.type }}</span>
+            >{{ t('patients.medicalHistory.allergyTypes.' + allergy.type, allergy.type) }}</span>
             <UButton
               v-if="!readonly"
               variant="ghost"
@@ -239,7 +251,7 @@ function handleSave() {
           <!-- Add new allergy -->
           <div
             v-if="!readonly"
-            class="grid grid-cols-1 md:grid-cols-4 gap-2"
+            class="grid grid-cols-1 sm:grid-cols-2 gap-2"
           >
             <!-- Extension point: optional modules (e.g. medical_reference)
                  register a searchable combobox here; the plain input below
@@ -280,15 +292,15 @@ function handleSave() {
 
     <!-- Current Medications Section -->
     <UAccordion
-      :items="[{ label: t('patients.medicalHistory.medications'), icon: 'i-lucide-pill', defaultOpen: false, slot: 'medications' }]"
-      :ui="{ item: 'border rounded-lg mb-2' }"
+      :items="[{ label: t('patients.medicalHistory.medications'), icon: 'i-lucide-pill', slot: 'medications' }]"
+      :ui="{ item: 'border border-default rounded-xl px-3', trigger: 'min-h-11 text-sm font-semibold' }"
     >
       <template #medications>
-        <div class="p-4 space-y-4">
+        <div class="pb-3 space-y-3">
           <div
             v-for="(med, index) in localData.medications"
             :key="index"
-            class="flex items-center gap-2 p-2 bg-surface-muted rounded"
+            class="flex flex-wrap items-center gap-2 p-2 bg-surface-muted rounded"
           >
             <span class="flex-1 font-medium">{{ med.name }}</span>
             <span
@@ -312,7 +324,7 @@ function handleSave() {
 
           <div
             v-if="!readonly"
-            class="grid grid-cols-1 md:grid-cols-4 gap-2"
+            class="grid grid-cols-1 sm:grid-cols-2 gap-2"
           >
             <!-- Extension point: see allergy section -->
             <ModuleSlot
@@ -346,15 +358,15 @@ function handleSave() {
 
     <!-- Systemic Diseases Section -->
     <UAccordion
-      :items="[{ label: t('patients.medicalHistory.systemicDiseases'), icon: 'i-lucide-activity', defaultOpen: false, slot: 'diseases' }]"
-      :ui="{ item: 'border rounded-lg mb-2' }"
+      :items="[{ label: t('patients.medicalHistory.systemicDiseases'), icon: 'i-lucide-activity', slot: 'diseases' }]"
+      :ui="{ item: 'border border-default rounded-xl px-3', trigger: 'min-h-11 text-sm font-semibold' }"
     >
       <template #diseases>
-        <div class="p-4 space-y-4">
+        <div class="pb-3 space-y-3">
           <div
             v-for="(disease, index) in localData.systemic_diseases"
             :key="index"
-            class="flex items-center gap-2 p-2 bg-surface-muted rounded"
+            class="flex flex-wrap items-center gap-2 p-2 bg-surface-muted rounded"
           >
             <UBadge
               v-if="disease.is_critical"
@@ -422,11 +434,11 @@ function handleSave() {
 
     <!-- Special Conditions Section -->
     <UAccordion
-      :items="[{ label: t('patients.medicalHistory.specialConditions'), icon: 'i-lucide-heart-pulse', defaultOpen: true, slot: 'conditions' }]"
-      :ui="{ item: 'border rounded-lg mb-2' }"
+      :items="[{ label: t('patients.medicalHistory.specialConditions'), icon: 'i-lucide-heart-pulse', slot: 'conditions' }]"
+      :ui="{ item: 'border border-default rounded-xl px-3', trigger: 'min-h-11 text-sm font-semibold' }"
     >
       <template #conditions>
-        <div class="p-4 space-y-4">
+        <div class="pb-3 space-y-3">
           <!-- Pregnancy -->
           <div class="flex flex-wrap items-center gap-4">
             <UCheckbox
@@ -512,11 +524,11 @@ function handleSave() {
 
     <!-- Lifestyle Section -->
     <UAccordion
-      :items="[{ label: t('patients.medicalHistory.lifestyle'), icon: 'i-lucide-cigarette', defaultOpen: false, slot: 'lifestyle' }]"
-      :ui="{ item: 'border rounded-lg mb-2' }"
+      :items="[{ label: t('patients.medicalHistory.lifestyle'), icon: 'i-lucide-cigarette', slot: 'lifestyle' }]"
+      :ui="{ item: 'border border-default rounded-xl px-3', trigger: 'min-h-11 text-sm font-semibold' }"
     >
       <template #lifestyle>
-        <div class="p-4 space-y-4">
+        <div class="pb-3 space-y-3">
           <div class="flex flex-wrap items-center gap-4">
             <UCheckbox
               v-model="localData.is_smoker"
@@ -532,7 +544,7 @@ function handleSave() {
             />
           </div>
 
-          <div class="flex items-center gap-4">
+          <div class="flex flex-wrap items-center gap-4">
             <span class="text-sm">{{ t('patients.medicalHistory.alcoholConsumption') }}:</span>
             <USelect
               v-model="localData.alcohol_consumption"
@@ -549,15 +561,15 @@ function handleSave() {
 
     <!-- Surgical History Section -->
     <UAccordion
-      :items="[{ label: t('patients.medicalHistory.surgicalHistory'), icon: 'i-lucide-scissors', defaultOpen: false, slot: 'surgery' }]"
-      :ui="{ item: 'border rounded-lg mb-2' }"
+      :items="[{ label: t('patients.medicalHistory.surgicalHistory'), icon: 'i-lucide-scissors', slot: 'surgery' }]"
+      :ui="{ item: 'border border-default rounded-xl px-3', trigger: 'min-h-11 text-sm font-semibold' }"
     >
       <template #surgery>
-        <div class="p-4 space-y-4">
+        <div class="pb-3 space-y-3">
           <div
             v-for="(surgery, index) in localData.surgical_history"
             :key="index"
-            class="flex items-center gap-2 p-2 bg-surface-muted rounded"
+            class="flex flex-wrap items-center gap-2 p-2 bg-surface-muted rounded"
           >
             <span class="flex-1 font-medium">{{ surgery.procedure }}</span>
             <span

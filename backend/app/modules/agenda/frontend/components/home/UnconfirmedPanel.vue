@@ -8,25 +8,12 @@ defineProps<{ ctx?: unknown }>()
 
 const { t, locale } = useI18n()
 const { can } = usePermissions()
-const {
-  tomorrowUnconfirmed,
-  tomorrowLoaded,
-  fetchTomorrowUnconfirmed,
-  removeTomorrowUnconfirmed
-} = useHomeAgenda()
+const { rows: tomorrowUnconfirmed, loading: pending, failed, refresh } = useHomeAgenda(true)
 const { transition } = useAppointments()
 const toast = useToast()
 
-const pending = computed(() => !tomorrowLoaded.value)
 const canWrite = computed(() => can(PERMISSIONS.appointments.write))
 const busyIds = ref<Set<string>>(new Set())
-
-onMounted(() => {
-  if (!tomorrowLoaded.value) fetchTomorrowUnconfirmed()
-})
-onActivated(() => {
-  fetchTomorrowUnconfirmed()
-})
 
 async function confirm(a: Appointment) {
   if (!canWrite.value || busyIds.value.has(a.id)) return
@@ -35,7 +22,8 @@ async function confirm(a: Appointment) {
   busyIds.value = next
   try {
     await transition(a.id, 'confirmed')
-    removeTomorrowUnconfirmed(a.id)
+    tomorrowUnconfirmed.value = tomorrowUnconfirmed.value.filter(row => row.id !== a.id)
+    await refresh()
   } catch (e) {
     toast.add({
       title: t('dashboard.unconfirmed.confirmError'),
@@ -72,8 +60,15 @@ function appointmentHref(a: Appointment): string {
     icon-role="warning"
     :title="t('dashboard.unconfirmed.title')"
   >
+    <UAlert
+      v-if="failed"
+      color="warning"
+      variant="soft"
+      :title="t('appointments.loadError')"
+      :actions="[{ label: t('common.retry'), onClick: refresh }]"
+    />
     <div
-      v-if="pending"
+      v-else-if="pending && !tomorrowUnconfirmed.length"
       class="space-y-2"
     >
       <USkeleton class="h-10 w-full" />

@@ -3,13 +3,6 @@ import { registerSlot } from '~~/app/composables/useModuleSlots'
 import { PERMISSIONS } from '~~/app/config/permissions'
 
 export default defineNuxtPlugin(() => {
-  registerSlot('dashboard.hero', {
-    id: 'reports.dashboard.overdueHero',
-    component: defineAsyncComponent(() => import('../components/home/OverdueHeroTile.vue')),
-    order: 30,
-    permission: PERMISSIONS.reports.billingRead
-  })
-
   registerSlot('dashboard.attention', {
     id: 'reports.dashboard.overduePanel',
     component: defineAsyncComponent(() => import('../components/home/OverdueInvoicesPanel.vue')),

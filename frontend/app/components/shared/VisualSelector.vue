@@ -22,7 +22,11 @@ const { t } = useI18n()
 const searchQuery = ref('')
 const isOpen = ref(false)
 const highlightedIndex = ref(-1)
-const inputRef = ref<HTMLInputElement | null>(null)
+const inputRef = ref<{ inputRef?: HTMLInputElement } | null>(null)
+const listId = useId()
+const debouncing = ref(false)
+const searching = computed(() => props.isSearching || debouncing.value)
+let closeTimer: ReturnType<typeof setTimeout> | undefined
 const containerRef = ref<HTMLElement | null>(null)
 const dropdownStyle = ref<Record<string, string>>({})
 
@@ -41,9 +45,12 @@ function updateDropdownPosition() {
 }
 
 // Debounce search
-let searchTimeout: ReturnType<typeof setTimeout> | null = null
+let searchTimeout: ReturnType<typeof setTimeout> | undefined
 
-watch(searchQuery, (val) => {
+watch(searchQuery, (value) => {
+  const val = value.trim()
+  debouncing.value = val.length >= 2
+  highlightedIndex.value = -1
   if (searchTimeout) clearTimeout(searchTimeout)
 
   if (val.length < 2) {
@@ -52,13 +59,15 @@ watch(searchQuery, (val) => {
   }
 
   searchTimeout = setTimeout(() => {
+    debouncing.value = false
     emit('search', val)
   }, 300)
 })
 
 // Items to display: search results if searching, otherwise initial items
 const displayItems = computed(() => {
-  if (searchQuery.value.length >= 2) {
+  if (searching.value) return []
+  if (searchQuery.value.trim().length >= 2) {
     return props.searchResults
   }
   return props.initialItems
@@ -84,6 +93,7 @@ function clearSelection() {
 }
 
 function handleFocus() {
+  clearTimeout(closeTimer)
   updateDropdownPosition()
   isOpen.value = true
   highlightedIndex.value = -1
@@ -91,7 +101,7 @@ function handleFocus() {
 
 function handleBlur() {
   // Delay to allow click on results
-  setTimeout(() => {
+  closeTimer = setTimeout(() => {
     isOpen.value = false
     highlightedIndex.value = -1
   }, 200)
@@ -99,6 +109,7 @@ function handleBlur() {
 
 // Keyboard navigation
 function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'ArrowDown' && !isOpen.value) handleFocus()
   if (!isOpen.value) {
     return
   }
@@ -118,6 +129,8 @@ function handleKeydown(event: KeyboardEvent) {
       highlightedIndex.value = Math.max(highlightedIndex.value - 1, 0)
       break
     case 'Enter': {
+      event.preventDefault()
+      if (searching.value || event.isComposing) return
       const item = displayItems.value[highlightedIndex.value]
       if (highlightedIndex.value >= 0 && item) {
         event.preventDefault()
@@ -131,6 +144,7 @@ function handleKeydown(event: KeyboardEvent) {
     }
     case 'Escape':
       event.preventDefault()
+      event.stopPropagation()
       isOpen.value = false
       highlightedIndex.value = -1
       break
@@ -142,9 +156,27 @@ watch(displayItems, () => {
   highlightedIndex.value = -1
 })
 
+watch(highlightedIndex, (i) => {
+  if (i >= 0) document.getElementById(listId + i)?.scrollIntoView({ block: 'nearest' })
+})
+
+function reposition() {
+  if (isOpen.value && !props.inModal) updateDropdownPosition()
+}
+onMounted(() => {
+  window.addEventListener('resize', reposition)
+  window.addEventListener('scroll', reposition, true)
+})
+onBeforeUnmount(() => {
+  clearTimeout(searchTimeout)
+  clearTimeout(closeTimer)
+  window.removeEventListener('resize', reposition)
+  window.removeEventListener('scroll', reposition, true)
+})
+
 // Expose for parent to control
 defineExpose({
-  focus: () => inputRef.value?.focus(),
+  focus: () => inputRef.value?.inputRef?.focus(),
   clear: clearSelection
 })
 </script>
@@ -159,7 +191,14 @@ defineExpose({
       v-model="searchQuery"
       :placeholder="placeholder || t('selector.typeToSearch')"
       icon="i-lucide-search"
-      :loading="isSearching"
+      :loading="searching"
+      class="w-full"
+      role="combobox"
+      :aria-label="placeholder || t('selector.typeToSearch')"
+      aria-autocomplete="list"
+      :aria-expanded="isOpen"
+      :aria-controls="listId"
+      :aria-activedescendant="highlightedIndex >= 0 ? listId + highlightedIndex : undefined"
       data-testid="visual-selector-input"
       @focus="handleFocus"
       @blur="handleBlur"
@@ -196,7 +235,7 @@ defineExpose({
       >
         <!-- Loading state -->
         <div
-          v-if="isSearching"
+          v-if="searching"
           class="p-4 text-center text-subtle"
         >
           <UIcon
@@ -218,10 +257,17 @@ defineExpose({
           v-else
           class="max-h-72 overflow-y-auto p-2"
         >
-          <div :class="['grid gap-2', gridClass]">
+          <div
+            :id="listId"
+            role="listbox"
+            :class="['grid gap-2', gridClass]"
+          >
             <div
               v-for="(item, index) in displayItems"
+              :id="listId + index"
               :key="item.id"
+              role="option"
+              :aria-selected="index === highlightedIndex"
               class="p-2 rounded-lg cursor-pointer transition-colors border"
               :class="index === highlightedIndex
                 ? 'bg-[var(--color-primary-soft)] border-[var(--color-primary)]'

@@ -1,150 +1,64 @@
 <script setup lang="ts">
-/**
- * ClinicalTab - Main clinical tab with four modes
- *
- * Modes (chronological order):
- * - history: View past odontogram states (read-only)
- * - diagnosis: Record current conditions
- * - plans: Create and manage treatment plans
- * - appointments: View and manage patient appointments
- */
-
 import type { ClinicalMode, TreatmentPlan } from '~~/app/types'
-import { PERMISSIONS } from '~~/app/config/permissions'
+import { patientWorkspace } from '../../utils/patientWorkspace'
 
-const props = defineProps<{
-  patientId: string
-  readonly?: boolean
-}>()
-const { t } = useI18n()
-
-const emit = defineEmits<{
-  'plan-view-change': [view: 'list' | 'detail']
-}>()
-
+const props = defineProps<{ patientId: string, readonly?: boolean }>()
 const { can } = usePermissions()
+const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
-
-// ============================================================================
-// State
-// ============================================================================
-
-// Current mode (default to diagnosis as the most common workflow)
-const currentMode = ref<ClinicalMode>('diagnosis')
-const currentModeLabel = computed(() => t('clinical.modes.' + currentMode.value))
-
-// Plan to open directly (when transitioning from diagnosis)
-const targetPlanId = ref<string | null>(null)
-
-// Create plan modal
+const access = computed(() => patientWorkspace(can))
 const showPlanModal = ref(false)
+const targetPlanId = computed(() => typeof route.query.planId === 'string' ? route.query.planId : null)
 
-// ============================================================================
-// URL Sync
-// ============================================================================
+const currentMode = computed(() => {
+  const requested = targetPlanId.value ? 'plans' : route.query.clinicalMode
+  return access.value.modes.find(mode => mode === requested) ?? access.value.modes[0]
+})
 
-// Sync mode with URL query param
-watch(currentMode, (mode) => {
+function selectMode(mode: ClinicalMode, planId?: string) {
+  if (!access.value.modes.includes(mode)) return
   router.replace({
     query: {
       ...route.query,
+      tab: 'clinical',
       clinicalMode: mode,
-      // Clear targetPlanId when switching modes
-      planId: mode === 'plans' && targetPlanId.value ? targetPlanId.value : undefined
+      action: undefined,
+      tooth: undefined,
+      diagnosisView: mode === 'diagnosis' ? route.query.diagnosisView : undefined,
+      planId: mode === 'plans' ? planId : undefined
     }
   })
-})
-
-// Initialize from URL on mount
-onMounted(() => {
-  const modes: readonly ClinicalMode[] = ['history', 'diagnosis', 'plans', 'appointments']
-  const queryMode = modes.find(m => m === route.query.clinicalMode)
-  if (queryMode) currentMode.value = queryMode
-
-  // Check for planId in URL
-  const planId = route.query.planId as string
-  if (planId) {
-    targetPlanId.value = planId
-    currentMode.value = 'plans'
-  }
-
-  // Check for action=createPlan (from sidebar widget)
-  if (route.query.action === 'createPlan' && can(PERMISSIONS.treatmentPlans.write)) {
-    handleCreatePlan()
-    router.replace({ query: { ...route.query, action: undefined } })
-  }
-})
-
-// ============================================================================
-// Mode Transitions
-// ============================================================================
-
-function handleCreatePlan() {
-  showPlanModal.value = true
 }
 
-function handleContinuePlan(planId: string) {
-  targetPlanId.value = planId
-  currentMode.value = 'plans'
+function handleCreatePlan() {
+  if (access.value.editPlans) showPlanModal.value = true
 }
 
 function handlePlanCreated(plan: TreatmentPlan) {
   showPlanModal.value = false
-  targetPlanId.value = plan.id
-  currentMode.value = 'plans'
+  if (plan.patient_id === props.patientId) selectMode('plans', plan.id)
 }
 
-function handlePlanActivated(_plan: TreatmentPlan) {
-  // Could show a toast or notification
-}
-
-function handleBudgetGenerated(planId: string) {
-  router.push(`/budgets/${planId}?from=patient&patientId=${props.patientId}`)
-}
-
-// Clear target plan and reset view when leaving plans mode
-watch(currentMode, (newMode) => {
-  if (newMode !== 'plans') {
-    targetPlanId.value = null
-    emit('plan-view-change', 'list') // Reset sidebar visibility
+watch(() => route.query.action, (action) => {
+  if (action === 'createPlan' && import.meta.client) {
+    handleCreatePlan()
+    router.replace({ query: { ...route.query, action: undefined } })
   }
-})
+}, { immediate: true })
 </script>
 
 <template>
-  <div class="clinical-tab grid gap-4 pb-2 sm:gap-5">
-    <header class="clinical-workspace-heading flex min-w-0 items-center justify-between gap-3">
-      <div class="flex min-w-0 items-center gap-3">
-        <span class="clinical-workspace-mark flex size-11 shrink-0 items-center justify-center rounded-token-lg">
-          <UIcon
-            name="i-lucide-stethoscope"
-            class="size-5"
-          />
-        </span>
-        <div class="min-w-0">
-          <p class="text-caption text-muted">
-            {{ t('patientDetail.tabs.clinical') }}
-          </p>
-          <h2 class="text-h2 text-default truncate">
-            {{ currentModeLabel }}
-          </h2>
-        </div>
-      </div>
-      <UBadge
-        v-if="readonly"
-        color="neutral"
-        variant="subtle"
-        class="shrink-0"
-      >
-        {{ t('odontogram.readOnly') }}
-      </UBadge>
-    </header>
+  <div
+    v-if="currentMode"
+    class="clinical-tab min-w-0 space-y-3 pb-2"
+  >
+    <ClinicalModeToggle
+      :model-value="currentMode"
+      :available="access.modes"
+      @update:model-value="selectMode"
+    />
 
-    <!-- Mode navigation -->
-    <ClinicalModeToggle v-model="currentMode" />
-
-    <!-- Active workspace panel -->
     <section
       id="clinical-mode-panel"
       class="clinical-mode-panel min-w-0"
@@ -162,17 +76,16 @@ watch(currentMode, (newMode) => {
         :patient-id="patientId"
         :readonly="readonly"
         @create-plan="handleCreatePlan"
-        @continue-plan="handleContinuePlan"
+        @continue-plan="id => selectMode('plans', id)"
       />
 
       <PlansMode
         v-else-if="currentMode === 'plans'"
         :patient-id="patientId"
         :initial-plan-id="targetPlanId"
-        :readonly="readonly"
-        @plan-activated="handlePlanActivated"
-        @budget-generated="handleBudgetGenerated"
-        @view-change="emit('plan-view-change', $event)"
+        :readonly="!access.editPlans"
+        @select-plan="id => selectMode('plans', id)"
+        @budget-generated="id => router.push({ path: '/budgets/' + id, query: { from: 'patient', patientId } })"
       />
 
       <AppointmentsMode
@@ -181,27 +94,28 @@ watch(currentMode, (newMode) => {
       />
     </section>
 
-    <!-- Create Plan Modal (shared across modes) -->
     <TreatmentPlanModal
+      v-if="access.editPlans"
       v-model="showPlanModal"
       :patient-id="patientId"
       @saved="handlePlanCreated"
     />
   </div>
+  <p
+    v-else
+    class="text-muted"
+  >
+    {{ t('common.forbidden') }}
+  </p>
 </template>
 
 <style scoped>
-.clinical-workspace-heading {
-  min-height: 3.5rem;
-}
-
-.clinical-workspace-mark {
-  background-color: var(--color-primary-soft);
-  color: var(--color-primary-soft-text);
+.clinical-mode-panel {
+  container: diagnosis-mode / inline-size;
 }
 
 .clinical-mode-panel:focus-visible {
-  outline: 3px solid color-mix(in oklab, var(--color-primary-accent) 32%, transparent);
+  outline: 3px solid color-mix(in oklab, var(--color-primary-accent) 40%, transparent);
   outline-offset: 4px;
   border-radius: var(--radius-lg);
 }

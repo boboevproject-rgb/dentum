@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { groupNavigationItems } from '~/utils/navigation'
+import { PERMISSIONS } from '~/config/permissions'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const { can } = usePermissions()
 const auth = useAuth()
 const clinic = useClinic()
-const { navigationItems, ensureLoaded } = useModules()
+const { navigationItems, ensureLoaded, error: moduleError, loading: moduleLoading } = useModules()
 const api = useApi()
 const { init: initDensity } = useDensity()
 const { isTablet } = useBreakpoint()
@@ -34,7 +36,8 @@ watch(
   () => {
     ensureLoaded()
     // Close mobile drawer on any navigation
-    if (mobileNavOpen.value) mobileNavOpen.value = false
+    mobileNavOpen.value = false
+    revealActiveSection()
   }
 )
 
@@ -46,7 +49,12 @@ const mobileNavOpen = ref(false)
 
 // Persist sidebar + init density on client
 onMounted(() => {
-  const savedState = localStorage.getItem('sidebar:collapsed')
+  let savedState = null
+  try {
+    savedState = localStorage.getItem('sidebar:collapsed')
+  } catch {
+    // Storage is optional on shared workstations.
+  }
   if (savedState !== null) {
     isSidebarCollapsed.value = savedState === 'true'
   } else if (isTablet.value) {
@@ -60,12 +68,26 @@ onMounted(() => {
 function toggleSidebar() {
   isSidebarCollapsed.value = !isSidebarCollapsed.value
   if (import.meta.client) {
-    localStorage.setItem('sidebar:collapsed', String(isSidebarCollapsed.value))
+    try {
+      localStorage.setItem('sidebar:collapsed', String(isSidebarCollapsed.value))
+    } catch {
+      // Storage is optional on shared workstations.
+    }
   }
 }
 
+const userName = computed(() => [auth.user.value?.first_name, auth.user.value?.last_name].filter(Boolean).join(' '))
+const roleLabel = computed(() => auth.role.value ? t(`settings.roles.${auth.role.value}`, auth.role.value) : '')
+const searchingEnabled = computed(() => can(PERMISSIONS.patients.read) && navigationItems.value.some(item => item.to === '/patients'))
+const loggingOut = ref(false)
 async function handleLogout() {
-  await auth.logout()
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    await auth.logout()
+  } finally {
+    loggingOut.value = false
+  }
 }
 
 const mainNavItems = computed(() => navigationItems.value)
@@ -110,6 +132,7 @@ onMounted(() => {
   } catch {
     collapsedSections.value = {}
   }
+  revealActiveSection()
 })
 const mainNavGroups = computed(() => groupNavigationItems(mainNavItems.value))
 // Flat entries (no section) for the drawer and the expanded sidebar;
@@ -121,8 +144,16 @@ const sidebarItems = computed(
 function toggleSection(key: string) {
   collapsedSections.value = { ...collapsedSections.value, [key]: !collapsedSections.value[key] }
   if (import.meta.client) {
-    localStorage.setItem('sidebar:nav:collapsed', JSON.stringify(collapsedSections.value))
+    try {
+      localStorage.setItem('sidebar:nav:collapsed', JSON.stringify(collapsedSections.value))
+    } catch {
+      // Storage is optional on shared workstations.
+    }
   }
+}
+function revealActiveSection() {
+  const current = mainNavGroups.value.groups.find(group => group.items.some(item => isActive(item.to)))
+  if (current) collapsedSections.value[current.key] = false
 }
 function sectionLabel(key: string): string {
   return t(`nav.sections.${key}`, key)
@@ -152,11 +183,11 @@ function isActive(to: string): boolean {
   <div class="min-h-[100dvh] flex bg-canvas">
     <!-- Desktop/tablet sidebar (hidden on mobile) -->
     <aside
-      class="hidden md:flex fixed inset-y-0 start-0 z-50 flex-col bg-surface-muted transition-[width] duration-150 ease-out"
-      :class="isSidebarCollapsed ? 'w-16' : 'w-60'"
+      class="hidden md:flex fixed inset-y-0 start-0 z-50 flex-col border-e border-default bg-surface transition-[width] duration-150 ease-out"
+      :class="isSidebarCollapsed ? 'w-[72px]' : 'w-60'"
     >
       <!-- Logo -->
-      <div class="flex items-center h-14 px-4">
+      <div class="flex h-16 items-center px-5">
         <NuxtLink
           to="/"
           class="flex items-center gap-2 overflow-hidden"
@@ -171,7 +202,7 @@ function isActive(to: string): boolean {
           >
           <span
             v-if="!isSidebarCollapsed"
-            class="text-h2 text-default truncate"
+            class="truncate text-[22px] font-bold tracking-[-0.045em] text-default"
           >
             Dentum
           </span>
@@ -179,7 +210,10 @@ function isActive(to: string): boolean {
       </div>
 
       <!-- Navigation -->
-      <nav class="flex-1 px-2 py-2 space-y-1 overflow-y-auto">
+      <nav
+        :aria-label="t('nav.menu')"
+        class="workspace-nav flex-1 space-y-1 overflow-y-auto px-3 py-3"
+      >
         <NavRow
           v-for="item in sidebarItems"
           :key="item.to"
@@ -200,7 +234,7 @@ function isActive(to: string): boolean {
             type="button"
             :aria-expanded="!collapsedSections[group.key]"
             :aria-controls="`nav-section-${group.key}`"
-            class="w-full flex items-center gap-2 px-3 py-3 text-caption text-subtle uppercase tracking-wide hover:text-default"
+            class="flex w-full items-center justify-between gap-2 px-3 pb-2 pt-4 text-caption text-subtle hover:text-default"
             @click="toggleSection(group.key)"
           >
             <span
@@ -235,7 +269,7 @@ function isActive(to: string): boolean {
 
       <!-- User section -->
       <div
-        class="py-3 border-t border-subtle"
+        class="border-t border-default py-4"
         :class="isSidebarCollapsed ? 'px-2' : 'px-3'"
       >
         <div
@@ -244,8 +278,8 @@ function isActive(to: string): boolean {
           :class="isSidebarCollapsed ? 'flex-col' : ''"
         >
           <UAvatar
-            :alt="auth.user.value.first_name"
-            size="sm"
+            :alt="userName"
+            size="md"
             class="shrink-0"
           />
           <div
@@ -256,7 +290,7 @@ function isActive(to: string): boolean {
               {{ auth.user.value.first_name }} {{ auth.user.value.last_name }}
             </p>
             <p class="text-caption text-subtle truncate">
-              {{ auth.user.value.email }}
+              {{ roleLabel || auth.user.value.email }}
             </p>
           </div>
         </div>
@@ -266,12 +300,12 @@ function isActive(to: string): boolean {
     <!-- Mobile drawer nav -->
     <USlideover
       v-model:open="mobileNavOpen"
-      side="left"
+      :side="locale === 'ar' ? 'right' : 'left'"
       :title="t('nav.menu', 'Menú')"
       :ui="{ content: 'w-72 max-w-[80vw] bg-surface-muted' }"
     >
       <template #content>
-        <div class="flex flex-col h-full">
+        <div class="flex h-full flex-col bg-surface">
           <!-- Logo -->
           <div class="flex items-center justify-between h-14 px-4">
             <NuxtLink
@@ -287,7 +321,7 @@ function isActive(to: string): boolean {
                 height="32"
                 class="shrink-0"
               >
-              <span class="text-h2 text-default truncate">Dentum</span>
+              <span class="truncate text-[22px] font-bold tracking-[-0.045em] text-default">Dentum</span>
             </NuxtLink>
             <UButton
               variant="ghost"
@@ -300,7 +334,10 @@ function isActive(to: string): boolean {
           </div>
 
           <!-- Navigation -->
-          <nav class="flex-1 px-2 py-2 space-y-1 overflow-y-auto">
+          <nav
+            :aria-label="t('nav.menu')"
+            class="workspace-nav flex-1 space-y-1 overflow-y-auto px-3 py-3"
+          >
             <NavRow
               v-for="item in mainNavFlat"
               :key="item.to"
@@ -308,7 +345,6 @@ function isActive(to: string): boolean {
               :label="item.label"
               :icon="item.icon"
               :active="isActive(item.to)"
-              padded="roomy"
               :count="item.to === '/budgets' ? draftCounts.budgets : item.to === '/treatment-plans' ? draftCounts.plans : undefined"
             />
             <div
@@ -320,7 +356,7 @@ function isActive(to: string): boolean {
                 type="button"
                 :aria-expanded="!collapsedSections[group.key]"
                 :aria-controls="`nav-section-m-${group.key}`"
-                class="w-full flex items-center gap-2 px-3 py-3 text-caption text-subtle uppercase tracking-wide"
+                class="flex w-full items-center justify-between gap-2 px-3 pb-2 pt-4 text-caption text-subtle"
                 @click="toggleSection(group.key)"
               >
                 <span
@@ -347,7 +383,6 @@ function isActive(to: string): boolean {
                   :label="item.label"
                   :icon="item.icon"
                   :active="isActive(item.to)"
-                  padded="roomy"
                   :count="item.to === '/budgets' ? draftCounts.budgets : item.to === '/treatment-plans' ? draftCounts.plans : undefined"
                 />
               </div>
@@ -370,7 +405,7 @@ function isActive(to: string): boolean {
                   {{ auth.user.value.first_name }} {{ auth.user.value.last_name }}
                 </p>
                 <p class="text-caption text-subtle truncate">
-                  {{ auth.user.value.email }}
+                  {{ roleLabel || auth.user.value.email }}
                 </p>
               </div>
             </div>
@@ -382,12 +417,12 @@ function isActive(to: string): boolean {
     <!-- Main column -->
     <div
       class="flex-1 flex flex-col min-w-0 transition-[margin] duration-150 ease-out"
-      :class="isSidebarCollapsed ? 'md:ms-16' : 'md:ms-60'"
+      :class="isSidebarCollapsed ? 'md:ms-[72px]' : 'md:ms-60'"
     >
       <DemoBanner />
 
       <!-- Header -->
-      <header class="sticky top-0 z-40 flex items-center h-14 px-3 sm:px-4 bg-surface border-b border-subtle">
+      <header class="workspace-header sticky top-0 z-40 flex min-h-16 items-center gap-1 border-b border-default bg-surface px-2 sm:gap-3 sm:px-4 lg:px-6">
         <!-- Mobile hamburger -->
         <UButton
           class="md:hidden"
@@ -410,49 +445,93 @@ function isActive(to: string): boolean {
           @click="toggleSidebar"
         />
 
-        <!-- Clinic name — client-only to avoid SSR/CSR hydration text mismatch
-             ("Clínica" placeholder vs loaded clinic name). -->
-        <ClientOnly>
-          <div class="ms-2 sm:ms-4 flex max-w-[32vw] items-center gap-2 min-w-0 sm:max-w-[40vw]">
-            <UIcon
-              name="i-lucide-building-2"
-              class="w-4 h-4 text-subtle shrink-0"
-            />
-            <span class="text-ui text-muted truncate">
-              {{ clinic.clinicName.value || t('nav.defaultClinicName') }}
-            </span>
+        <div class="flex min-w-0 flex-1 items-center gap-2 xl:max-w-[28vw]">
+          <UIcon
+            name="i-lucide-building-2"
+            class="hidden size-[18px] shrink-0 text-primary-accent lg:block"
+          />
+          <span class="truncate text-ui text-default">{{ clinic.clinicName.value || t('nav.defaultClinicName') }}</span>
+        </div>
+        <WorkspaceSearch v-if="searchingEnabled" />
+
+        <div class="ms-auto flex shrink-0 items-center gap-0.5">
+          <div class="hidden items-center gap-1 lg:flex">
+            <HelpButton />
+            <DensityToggle />
+            <ThemePicker />
           </div>
-        </ClientOnly>
-
-        <div class="flex-1" />
-
-        <!-- Right actions -->
-        <div class="flex shrink-0 items-center gap-0.5 sm:gap-1">
-          <HelpButton />
-          <DensityToggle />
-          <ThemePicker />
           <UColorModeButton />
-          <UButton
-            variant="ghost"
-            color="neutral"
-            size="sm"
-            icon="i-lucide-log-out"
-            :aria-label="t('auth.logout')"
-            @click="handleLogout"
-          >
-            <span class="hidden sm:inline">{{ t('auth.logout') }}</span>
-          </UButton>
+          <UPopover :content="{ align: 'end' }">
+            <button
+              class="flex min-h-11 items-center gap-2 rounded-lg px-1 hover:bg-surface-muted"
+              type="button"
+              :aria-label="t('workspace.profile')"
+            >
+              <UAvatar
+                :alt="userName"
+                size="md"
+              />
+              <UIcon
+                name="i-lucide-chevron-down"
+                class="hidden size-4 text-subtle sm:block"
+              />
+            </button>
+            <template #content>
+              <div class="w-64 max-w-[90vw] space-y-2 p-3">
+                <div class="px-2 py-1">
+                  <p class="break-words font-semibold">
+                    {{ userName }}
+                  </p>
+                  <p class="break-words text-xs text-muted">
+                    {{ auth.user.value?.email }}
+                  </p>
+                  <p class="mt-1 text-sm text-primary-accent">
+                    {{ roleLabel }}
+                  </p>
+                </div>
+                <div class="flex items-center justify-around border-y border-default py-1 lg:hidden">
+                  <HelpButton />
+                  <ThemePicker />
+                </div>
+                <UButton
+                  block
+                  icon="i-lucide-settings"
+                  variant="ghost"
+                  to="/settings"
+                >
+                  {{ t('nav.settings') }}
+                </UButton>
+                <UButton
+                  block
+                  icon="i-lucide-log-out"
+                  variant="soft"
+                  :loading="loggingOut"
+                  @click="handleLogout"
+                >
+                  {{ t('auth.logout') }}
+                </UButton>
+              </div>
+            </template>
+          </UPopover>
         </div>
       </header>
 
       <!-- Page content -->
-      <main class="flex-1 p-3 sm:p-4 md:p-6 min-w-0 overflow-x-hidden">
+      <main class="workspace-main mx-auto min-w-0 w-full max-w-[1800px] flex-1 p-3 sm:p-5 lg:p-6 xl:p-8">
         <!--
           Global banner slot for compliance modules (Verifactu rejected
           alerts, certificate expiry warnings, etc.). Modules register
           their banners via `useModuleSlots`; the layout knows nothing
           about them.
         -->
+        <UAlert
+          v-if="moduleError"
+          class="mb-4"
+          color="warning"
+          variant="subtle"
+          :title="t('workspace.modulesError')"
+          :actions="[{ label: t('common.retry'), loading: moduleLoading, onClick: () => ensureLoaded(true) }]"
+        />
         <OnboardingGuideBar />
         <!--
           ClientOnly is load-bearing: slot registrations happen in

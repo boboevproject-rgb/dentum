@@ -184,3 +184,39 @@ async def test_item_from_another_clinic_is_rejected(db_session: AsyncSession) ->
         await AppointmentService.validate_planned_items(
             db_session, clinic_a, patient_a, [item_b.id]
         )
+
+
+@pytest.mark.asyncio
+async def test_inserting_treatment_preserves_other_visit_notes(db_session: AsyncSession) -> None:
+    clinic_id, user_id, patient_id = await _mkclinic(
+        db_session, name="Visit Clinic", tax_id=f"B{uuid4().int % 10**8:08d}"
+    )
+    first, second = [
+        await _mkitem(db_session, clinic_id, user_id, patient_id, plan_status="active")
+        for _ in range(2)
+    ]
+    start = datetime(2026, 9, 7, 8, 0, tzinfo=UTC)
+    apt = await AppointmentService.create_appointment(
+        db_session,
+        clinic_id,
+        {
+            "professional_id": user_id,
+            "patient_id": patient_id,
+            "start_time": start,
+            "end_time": start + timedelta(minutes=20),
+            "planned_item_ids": [first.id],
+        },
+    )
+    original = apt.treatments[0]
+    original.notes = "Keep the note"
+    original.completed_in_appointment = True
+    first.status = "completed"
+    await db_session.flush()
+
+    updated = await AppointmentService.update_appointment(
+        db_session, apt, {"planned_item_ids": [second.id, first.id]}
+    )
+    assert [t.planned_treatment_item_id for t in updated.treatments] == [second.id, first.id]
+    assert updated.treatments[1].id == original.id
+    assert updated.treatments[1].notes == "Keep the note"
+    assert updated.treatments[1].completed_in_appointment

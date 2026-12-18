@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { PERMISSIONS } from '~~/app/config/permissions'
+
+definePageMeta({ key: route => route.path })
+const { can } = usePermissions()
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-const toast = useToast()
 
 const {
   currentPlan,
@@ -29,13 +32,9 @@ async function handleUpdated() {
 }
 
 async function handleGenerateBudget() {
+  if (loading.value || !can(PERMISSIONS.budget.write)) return
   const result = await generateBudget(planId.value)
   if (result?.budget_id) {
-    toast.add({
-      title: t('common.success'),
-      description: t('treatmentPlans.actions.generateBudget'),
-      color: 'success'
-    })
     router.push(`/budgets/${result.budget_id}`)
   }
 }
@@ -98,6 +97,7 @@ function handleCancelled() {
       v-else
       :plan="currentPlan"
       :patient-id="patientId"
+      :readonly="!can(PERMISSIONS.treatmentPlans.write)"
       standalone
       @updated="handleUpdated"
       @generate-budget="handleGenerateBudget"

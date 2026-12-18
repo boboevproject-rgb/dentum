@@ -54,7 +54,7 @@ watch(
   () => props.modelValue,
   async (open) => {
     if (open) {
-      await fetchProfessionals()
+      const loaded = fetchProfessionals()
 
       if (props.plan) {
         const planDetail = props.plan as TreatmentPlan & { diagnosis_notes?: string, internal_notes?: string }
@@ -68,22 +68,24 @@ watch(
         // Show notes section if there are existing notes
         showNotes.value = !!(planDetail.diagnosis_notes || planDetail.internal_notes)
       } else {
-        // Auto-select current user if they're a professional
-        const currentUserId = auth.user.value?.id
-        const isCurrentUserProfessional = professionals.value.some(p => p.id === currentUserId)
-
         form.value = {
           patient_id: props.patientId,
           title: '',
-          assigned_professional_id: isCurrentUserProfessional ? currentUserId : undefined,
+          assigned_professional_id: undefined,
           diagnosis_notes: '',
           internal_notes: ''
         }
         originalProfessionalId.value = null
         showNotes.value = false
+        await loaded
+        const currentUserId = auth.user.value?.id
+        if (isOpen.value && !form.value.assigned_professional_id && professionals.value.some(p => p.id === currentUserId)) {
+          form.value.assigned_professional_id = currentUserId
+        }
       }
     }
-  }
+  },
+  { immediate: true }
 )
 
 const professionalOptions = computed(() => {
@@ -114,6 +116,7 @@ async function performUpdate(reassignPending: boolean): Promise<void> {
 }
 
 async function handleSubmit() {
+  if (loading.value) return
   if (isEditing.value && props.plan) {
     const newProfId = form.value.assigned_professional_id || null
     const doctorChanged
@@ -158,6 +161,7 @@ function closeModal() {
 <template>
   <UModal
     v-model:open="isOpen"
+    :dismissible="!loading"
     :ui="{ content: 'sm:max-w-lg' }"
   >
     <template #content>
@@ -205,6 +209,7 @@ function closeModal() {
                 <UInput
                   v-model="form.title"
                   :placeholder="t('treatmentPlans.fields.titlePlaceholder')"
+                  class="w-full"
                   size="lg"
                   autofocus
                 />
@@ -217,6 +222,7 @@ function closeModal() {
                   :items="professionalOptions"
                   :placeholder="t('treatmentPlans.fields.selectProfessional')"
                   value-key="value"
+                  class="w-full"
                   size="lg"
                 />
               </UFormField>
@@ -258,6 +264,7 @@ function closeModal() {
                     <UTextarea
                       v-model="form.diagnosis_notes"
                       :rows="2"
+                      class="w-full"
                       :placeholder="t('treatmentPlans.fields.diagnosisNotesPlaceholder')"
                     />
                   </UFormField>
@@ -266,6 +273,7 @@ function closeModal() {
                     <UTextarea
                       v-model="form.internal_notes"
                       :rows="2"
+                      class="w-full"
                       :placeholder="t('treatmentPlans.fields.internalNotesPlaceholder')"
                     />
                   </UFormField>

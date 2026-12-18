@@ -9,6 +9,7 @@ const props = defineProps<{
   treatmentType: TreatmentType
   status: TreatmentStatus
   diagnosisMode?: boolean
+  saving?: boolean
 }>()
 
 const selectedTreatment = defineModel<string | null>('selectedTreatment', { default: null })
@@ -134,6 +135,7 @@ const treatmentColor = computed(() => TREATMENT_COLORS[props.treatmentType] || '
 
 // Toggle surface selection
 function toggleSurface(surface: Surface) {
+  if (props.saving) return
   const index = selectedSurfaces.value.indexOf(surface)
   if (index >= 0) {
     selectedSurfaces.value.splice(index, 1)
@@ -165,17 +167,18 @@ function getSurfaceOpacity(surface: Surface): number {
 
 // Confirm selection
 function handleConfirm() {
+  if (props.saving) return
   if (props.diagnosisMode) {
     if (selectedTreatment.value) emit('confirm', [...selectedSurfaces.value])
   } else if (selectedSurfaces.value.length > 0) {
     emit('confirm', [...selectedSurfaces.value])
   }
-  selectedSurfaces.value = []
-  emit('update:open', false)
+  // The chart closes the dialog only after the server accepts the record.
 }
 
 // Cancel selection
 function handleCancel() {
+  if (props.saving) return
   selectedSurfaces.value = []
   if (props.diagnosisMode) {
     // A cancelled diagnosis must not remain armed in the chart toolbar,
@@ -207,6 +210,9 @@ watch(() => props.open, (isOpen) => {
 <template>
   <UModal
     :open="open"
+    :dismissible="!saving"
+    :title="t('odontogram.tooth') + ' ' + toothNumber"
+    :ui="{ content: 'sm:max-w-2xl', footer: 'p-3 sm:p-4' }"
     @update:open="handleCancel"
   >
     <template #header>
@@ -452,6 +458,8 @@ watch(() => props.open, (isOpen) => {
               :key="surface"
               type="button"
               class="surface-btn"
+              :aria-pressed="isSurfaceSelected(surface)"
+              :disabled="saving"
               :class="{ selected: isSurfaceSelected(surface) }"
               :style="isSurfaceSelected(surface) ? { borderColor: treatmentColor, backgroundColor: treatmentColor + '15' } : {}"
               @click="toggleSurface(surface)"
@@ -492,15 +500,16 @@ watch(() => props.open, (isOpen) => {
     </template>
 
     <template #footer>
-      <div class="flex justify-between items-center w-full">
+      <div class="flex flex-wrap gap-2 justify-between items-center w-full">
         <span class="text-caption text-subtle">
           <template v-if="diagnosisMode">{{ diagnosisStep ? '2 / 2' : '1 / 2' }} · </template>
           {{ selectedSurfaces.length }} {{ t('odontogram.surfacesSelected') }}
         </span>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
           <UButton
             color="neutral"
             variant="ghost"
+            :disabled="saving"
             @click="handleCancel"
           >
             {{ t('common.cancel') }}
@@ -510,6 +519,7 @@ watch(() => props.open, (isOpen) => {
             color="neutral"
             variant="outline"
             icon="i-lucide-arrow-left"
+            :disabled="saving"
             @click="diagnosisStep = false"
           >
             {{ t('common.back') }}
@@ -530,6 +540,7 @@ watch(() => props.open, (isOpen) => {
             color="primary"
             variant="solid"
             :disabled="diagnosisMode ? !selectedTreatment : selectedSurfaces.length === 0"
+            :loading="saving"
             @click="handleConfirm"
           >
             {{ t('common.confirm') }}

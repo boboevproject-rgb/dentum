@@ -48,6 +48,7 @@ const createError = ref<string | null>(null)
 const duplicateMatch = ref<Patient | null>(null)
 let dupLookupCtrl: AbortController | null = null
 let dupLookupTimer: ReturnType<typeof setTimeout> | null = null
+let searchCtrl: AbortController | null = null
 let createCtrl: AbortController | null = null
 
 const canSubmit = computed(
@@ -65,6 +66,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  searchCtrl?.abort()
   dupLookupCtrl?.abort()
   createCtrl?.abort()
   if (dupLookupTimer) clearTimeout(dupLookupTimer)
@@ -85,11 +87,13 @@ async function loadRecentPatients() {
 }
 
 async function handleSearch(query: string) {
+  searchCtrl?.abort()
+  searchResults.value = []
+  isSearching.value = false
   activeSearchQuery.value = query
-  if (!query || query.length < 2) {
-    searchResults.value = []
-    return
-  }
+  if (!query || query.length < 2) return
+  const ctrl = new AbortController()
+  searchCtrl = ctrl
 
   isSearching.value = true
   try {
@@ -99,13 +103,13 @@ async function handleSearch(query: string) {
       page_size: '10'
     })
     const response = await api.get<PaginatedResponse<Patient>>(
-      `/api/v1/patients?${params.toString()}`
+      `/api/v1/patients?${params.toString()}`, { signal: ctrl.signal }
     )
-    searchResults.value = response.data
+    if (!ctrl.signal.aborted) searchResults.value = response.data
   } catch {
-    searchResults.value = []
+    if (!ctrl.signal.aborted) searchResults.value = []
   } finally {
-    isSearching.value = false
+    if (!ctrl.signal.aborted) isSearching.value = false
   }
 }
 
@@ -122,6 +126,7 @@ watch(() => props.modelValue, (newVal) => {
 // --- Create mode --------------------------------------------------------
 
 function enterCreateMode(query: string) {
+  if (!canCreate.value) return
   const split = splitName(query)
   form.first_name = split.first
   form.last_name = split.last
@@ -184,7 +189,7 @@ function useExisting() {
 }
 
 async function submitCreate() {
-  if (!canSubmit.value) return
+  if (!canCreate.value || !canSubmit.value) return
   isSubmitting.value = true
   createError.value = null
   createCtrl?.abort()

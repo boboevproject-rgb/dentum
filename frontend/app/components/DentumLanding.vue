@@ -1,472 +1,372 @@
 <script setup lang="ts">
-const { locale, setLocale } = useI18n()
+import '~/assets/css/dentum-public.css'
 
-const isRussian = computed(() => locale.value.toLowerCase().startsWith('ru'))
+const { locale, t } = useI18n()
+const ru = computed(() => locale.value.startsWith('ru'))
+const lang = computed(() => ru.value ? 'ru' : 'en')
 
-const copy = computed(() => isRussian.value
+const copy = computed(() => ru.value
   ? {
-      description: 'Рабочее пространство стоматологической клиники: пациенты, расписание, одонтограмма и планы лечения в Dentum.',
+      pageTitle: 'Dentum — система для стоматологической клиники',
       skip: 'Перейти к содержимому',
-      navStory: 'Возможности',
-      navWorkflow: 'Как устроено',
-      signIn: 'Войти',
-      language: 'Переключить язык на английский',
-      eyebrow: 'РАБОЧЕЕ ПРОСТРАНСТВО СТОМАТОЛОГИИ',
-      heroTitle: 'Стоматология,\nсобранная в одном месте.',
-      heroBody: 'Пациенты, расписание, одонтограмма и планы лечения — в едином рабочем пространстве клиники.',
-      enter: 'Открыть Dentum',
-      scroll: 'Прокрутите, чтобы увидеть Dentum в работе',
-      chapters: [
-        {
-          eyebrow: '01 / КЛИНИЧЕСКАЯ КАРТА',
-          title: 'Клиническая картина — ясная.',
-          body: 'Одонтограмма, записи приёма и история пациента связаны в одной карте. Нужные детали остаются рядом с лечением.',
-          cardLabel: 'ОДОНТОГРАММА',
-          cardTitle: 'Зуб 26',
-          cardBody: 'Карта пациента',
-          cardMark: '26'
-        },
-        {
-          eyebrow: '02 / ПЛАН ЛЕЧЕНИЯ',
-          title: 'Следующий шаг виден заранее.',
-          body: 'Соберите этапы лечения в последовательный план и возвращайтесь к нему из карты пациента.',
-          cardLabel: 'ПЛАН ЛЕЧЕНИЯ',
-          cardTitle: 'Этапы лечения',
-          cardBody: 'План · приём · наблюдение',
-          cardMark: '→'
-        },
-        {
-          eyebrow: '03 / РАСПИСАНИЕ КЛИНИКИ',
-          title: 'День клиники складывается в ритм.',
-          body: 'Расписание приёмов помогает команде видеть рабочий день и держать пациентов в поле внимания.',
-          cardLabel: 'РАСПИСАНИЕ',
-          cardTitle: 'Рабочий день',
-          cardBody: 'Приёмы · пациенты · команда',
-          cardMark: '✓'
-        },
-        {
-          eyebrow: 'DENTUM / РАБОЧЕЕ ПРОСТРАНСТВО',
-          title: 'Меньше разрозненных экранов. Больше ясности в работе.',
-          body: 'Начните с Dentum и соберите повседневную работу клиники в понятный процесс.',
-          cardLabel: 'DENTUM',
-          cardTitle: 'Общая картина клиники',
-          cardBody: 'Пациенты · лечение · расписание',
-          cardMark: '✳'
-        }
+      category: 'Для стоматологических клиник',
+      headline: 'Вся клиника',
+      emphasis: 'в одном окне',
+      description: 'Планируйте приёмы, ведите карту пациента и отмечайте этапы лечения на одонтограмме. Врач, регистратор и ассистент видят один и тот же визит.',
+      enter: 'Войти в Dentum',
+      explore: 'Как это работает',
+      service: 'Контрольный осмотр',
+      team: 'Один приём, три роли',
+      preview: 'Пример приёма',
+      name: 'Анна Смирнова',
+      room: 'Кабинет 2',
+      roles: [
+        { name: 'Регистратор', body: 'Находит запись в расписании, проверяет время и отмечает приход пациента.' },
+        { name: 'Ассистент', body: 'Видит, кто ждёт приёма, готовит кабинет и приглашает пациента в кресло.' },
+        { name: 'Стоматолог', body: 'Открывает карту, отмечает состояние зубов на одонтограмме и обновляет план лечения.' }
       ],
-      openApp: 'Войти в Dentum',
-      manual: 'Руководство',
-      footer: 'Рабочее пространство для стоматологических клиник.'
+      finished: 'Визит завершён. Команда видит новый статус в расписании.',
+      replay: 'Повторить пример',
+      faq: 'Частые вопросы',
+      questions: [
+        ['Как получить доступ к Dentum?', 'Попросите администратора клиники создать учётную запись и назначить вам роль. Затем войдите с рабочей почтой и паролем.'],
+        ['Где найти карту пациента?', 'Откройте раздел «Пациенты» и найдите человека по фамилии или телефону. Во время приёма можно перейти в карту прямо из расписания.'],
+        ['Почему у коллег разные разделы?', 'Видимые разделы зависят от роли сотрудника и модулей, подключённых в клинике. Если нужный раздел недоступен, обратитесь к администратору.']
+      ]
     }
   : {
-      description: 'A workspace for dental clinics: patients, scheduling, odontograms and treatment plans in Dentum.',
+      pageTitle: 'Dentum — software for dental clinics',
       skip: 'Skip to content',
-      navStory: 'Capabilities',
-      navWorkflow: 'How it works',
-      signIn: 'Sign in',
-      language: 'Switch language to Russian',
-      eyebrow: 'THE DENTAL CLINIC WORKSPACE',
-      heroTitle: 'Dentistry,\nin one clear workspace.',
-      heroBody: 'Patients, scheduling, odontograms and treatment plans come together in one workspace for your clinic.',
-      enter: 'Explore Dentum',
-      scroll: 'Scroll to see Dentum in motion',
-      chapters: [
-        {
-          eyebrow: '01 / CLINICAL RECORD',
-          title: 'A clearer clinical picture.',
-          body: 'Odontograms, visit notes and patient history stay connected in one record, with useful details close to care.',
-          cardLabel: 'ODONTOGRAM',
-          cardTitle: 'Tooth 26',
-          cardBody: 'Patient record',
-          cardMark: '26'
-        },
-        {
-          eyebrow: '02 / TREATMENT PLAN',
-          title: 'See the next step ahead.',
-          body: 'Arrange treatment into a clear sequence and return to it from the patient record.',
-          cardLabel: 'TREATMENT PLAN',
-          cardTitle: 'Care sequence',
-          cardBody: 'Plan · visit · follow-up',
-          cardMark: '→'
-        },
-        {
-          eyebrow: '03 / CLINIC SCHEDULE',
-          title: 'Bring the clinic day into rhythm.',
-          body: 'A shared appointments schedule helps the team see the day and keep patients in view.',
-          cardLabel: 'SCHEDULE',
-          cardTitle: 'Clinic day',
-          cardBody: 'Appointments · patients · team',
-          cardMark: '✓'
-        },
-        {
-          eyebrow: 'DENTUM / THE CLINIC WORKSPACE',
-          title: 'Fewer disconnected screens. More clarity at work.',
-          body: 'Start with Dentum and bring everyday clinic work into a clear, connected process.',
-          cardLabel: 'DENTUM',
-          cardTitle: 'One view of your clinic',
-          cardBody: 'Patients · care · schedule',
-          cardMark: '✳'
-        }
+      category: 'For dental clinics',
+      headline: 'Your clinic,',
+      emphasis: 'in one place',
+      description: 'Schedule visits, update patient records and chart each stage of treatment. Dentists, receptionists and assistants share one view of every visit.',
+      enter: 'Sign in to Dentum',
+      explore: 'How it works',
+      service: 'Follow-up visit',
+      team: 'One visit, three roles',
+      preview: 'Sample visit',
+      name: 'Anna Smith',
+      room: 'Room 2',
+      roles: [
+        { name: 'Receptionist', body: 'Find the appointment, check the time and mark the patient as arrived.' },
+        { name: 'Assistant', body: 'Check who is waiting, prepare the room and seat the patient.' },
+        { name: 'Dentist', body: 'Open the patient record, chart the teeth and update the treatment plan.' }
       ],
-      openApp: 'Sign in to Dentum',
-      manual: 'User manual',
-      footer: 'A workspace for dental clinics.'
+      finished: 'Visit complete. Everyone can see the new status on the schedule.',
+      replay: 'Replay example',
+      faq: 'Frequently asked questions',
+      questions: [
+        ['How do I get access to Dentum?', 'Ask your clinic administrator to create your account and assign a role. Then sign in with your work email and password.'],
+        ['Where can I find a patient record?', 'Go to Patients and search by last name or phone number. During a visit, you can also open the record directly from the schedule.'],
+        ['Why do my colleagues see different sections?', 'Available sections depend on your role and the modules enabled for your clinic. If you need a missing section, ask your administrator.']
+      ]
     })
 
-const chapters = computed(() => copy.value.chapters)
-const pageTitle = computed(() => isRussian.value ? 'Dentum — система для стоматологической клиники' : 'Dentum — a workspace for dental clinics')
+// This example only changes local UI state. It never reads or writes a clinic record.
+const steps = ['confirmed', 'checked_in', 'in_treatment', 'completed'] as const
+const icons = ['i-lucide-calendar-days', 'i-lucide-clipboard-check', 'i-lucide-stethoscope']
+const step = ref(0)
+const done = computed(() => step.value === steps.length - 1)
+const status = computed(() => t(`appointments.status.${steps[step.value]}`, {}, { locale: lang.value }))
+const action = computed(() => done.value
+  ? copy.value.replay
+  : t(`appointments.transitions.${steps[step.value + 1]}`, {}, { locale: lang.value }))
+
 useSeoMeta({
-  title: pageTitle,
-  description: computed(() => copy.value.description),
-  ogTitle: pageTitle,
-  ogDescription: computed(() => copy.value.description),
+  title: () => copy.value.pageTitle,
+  description: () => copy.value.description,
+  ogTitle: () => copy.value.pageTitle,
+  ogDescription: () => copy.value.description,
   ogType: 'website'
 })
-
-async function toggleLocale() {
-  await setLocale(isRussian.value ? 'en' : 'ru')
-}
 </script>
 
 <template>
-  <main
-    id="top"
-    class="dentum-landing"
+  <div
+    class="dentum-public"
+    :lang="lang"
+    dir="ltr"
   >
     <a
-      class="landing-skip"
+      class="skip"
       href="#story"
     >{{ copy.skip }}</a>
+    <DentumPublicHeader />
+    <main id="story">
+      <section class="hero">
+        <div class="public-width spread">
+          <div class="intro">
+            <p class="eyebrow">
+              {{ copy.category }}
+            </p>
+            <h1>
+              {{ copy.headline }}
+              <span>{{ copy.emphasis }}</span>
+            </h1>
+            <p class="description">
+              {{ copy.description }}
+            </p>
+            <div class="actions">
+              <NuxtLink
+                to="/login"
+                class="public-primary"
+              >
+                {{ copy.enter }}
+                <UIcon name="i-lucide-arrow-right" />
+              </NuxtLink>
+              <a href="#workflow">
+                {{ copy.explore }}
+                <UIcon name="i-lucide-arrow-down" />
+              </a>
+            </div>
+          </div>
+          <DentumMolar>
+            <div class="visit">
+              <span class="symbol"><UIcon name="i-lucide-calendar-check-2" /></span>
+              <div>
+                <strong>10:30 – 11:00</strong>
+                <span>{{ copy.service }}</span>
+              </div>
+            </div>
+          </DentumMolar>
+        </div>
+      </section>
 
-    <header class="landing-header">
-      <a
-        class="landing-brand"
-        href="#top"
-        :aria-label="isRussian ? 'Dentum — главная' : 'Dentum — home'"
-      >
-        <span
-          class="landing-brand__symbol"
-          aria-hidden="true"
-        >
-          <svg
-            viewBox="0 0 32 32"
-            fill="none"
-          >
-            <path
-              d="M8.1 5.7c2.6-1.1 5.1.8 7.9.8s5.3-1.9 7.9-.8c3.2 1.3 3.5 5.4 2.2 9.1-1.1 3.1-2.9 5.7-3.6 9.1-.4 1.8-1.2 3.2-2.5 3.2-1.5 0-1.9-2.7-2.6-4.5-.4-1.1-.8-1.6-1.4-1.6s-1 .5-1.4 1.6c-.7 1.8-1.1 4.5-2.6 4.5-1.3 0-2.1-1.4-2.5-3.2-.7-3.4-2.5-6-3.6-9.1C4.6 11.1 4.9 7 8.1 5.7Z"
-              fill="currentColor"
-            />
-          </svg>
-        </span>
-        <span class="landing-brand__word">Dentum</span>
-      </a>
-
-      <nav
-        class="landing-nav"
-        :aria-label="isRussian ? 'Основная навигация' : 'Main navigation'"
-      >
-        <a href="#capabilities">{{ copy.navStory }}</a>
-        <a href="#workflow">{{ copy.navWorkflow }}</a>
-      </nav>
-
-      <div class="landing-header__actions">
-        <button
-          class="landing-language"
-          type="button"
-          :aria-label="copy.language"
-          @click="toggleLocale"
-        >
-          {{ isRussian ? 'EN' : 'RU' }}
-        </button>
-        <a
-          class="landing-sign-in"
-          href="/login"
-        >{{ copy.signIn }} <span aria-hidden="true">↗</span></a>
-      </div>
-    </header>
-
-    <DentumScrollScene
-      id="story"
-      :chapters="chapters"
-      :scroll-label="copy.scroll"
-    >
       <section
-        class="story-chapter story-chapter--hero"
-        aria-labelledby="landing-hero-title"
+        id="workflow"
+        class="public-width workflow"
+        aria-labelledby="capabilities"
       >
-        <div class="story-copy story-copy--hero">
-          <p class="story-eyebrow">
-            <span class="story-eyebrow__dot" />{{ copy.eyebrow }}
-          </p>
-          <h1
-            id="landing-hero-title"
-            class="story-title story-title--hero"
-          >
-            {{ copy.heroTitle }}
-          </h1>
-          <p class="story-body story-body--hero">
-            {{ copy.heroBody }}
-          </p>
-          <div class="story-actions">
-            <a
-              class="landing-primary"
-              href="/login"
-            >{{ copy.enter }} <span aria-hidden="true">↗</span></a>
-            <a
-              class="landing-secondary"
-              href="#capabilities"
+        <h2 id="capabilities">
+          {{ copy.team }}
+        </h2>
+        <div class="team">
+          <div class="roles">
+            <button
+              v-for="(role, index) in copy.roles"
+              :key="index"
+              type="button"
+              :aria-pressed="step === index"
+              aria-controls="preview"
+              @click="step = index"
             >
-              <span
-                class="landing-secondary__icon"
-                aria-hidden="true"
-              >↓</span>{{ copy.navStory }}
-            </a>
+              <UIcon :name="icons[index]!" />
+              <span>
+                <strong>{{ role.name }}</strong>
+                <span class="role-summary">{{ role.body }}</span>
+              </span>
+              <UIcon name="i-lucide-chevron-right" />
+            </button>
           </div>
-          <div class="story-model-credit">
-            <a
-              href="https://sketchfab.com/3d-models/maxillary-first-molar-e719a474ef7e4bd7abec508f85f1e984"
-              target="_blank"
-              rel="noopener noreferrer"
-            >{{ isRussian ? 'Maxillary First Molar · University of Dundee · Sketchfab' : 'Maxillary First Molar · University of Dundee · Sketchfab' }}</a>
-            <span>·</span>
-            <a
-              href="https://creativecommons.org/licenses/by/4.0/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >CC BY 4.0</a>
-            <span>· {{ isRussian ? 'сетка и материал изменены' : 'mesh and material modified' }}</span>
-          </div>
-          <div class="story-caption">
-            <span class="story-caption__line" />
-            <span>{{ isRussian ? 'Клинические данные · единый рабочий процесс' : 'Clinical records · one connected workflow' }}</span>
+          <div
+            id="preview"
+            class="preview"
+          >
+            <div class="sample">
+              <div class="sample-label">
+                <UIcon name="i-lucide-calendar-days" /> {{ copy.preview }}
+              </div>
+              <div class="patient">
+                <span class="symbol">{{ ru ? 'АС' : 'AS' }}</span>
+                <div>
+                  <strong>{{ copy.name }}</strong>
+                  <span>{{ copy.service }}</span>
+                </div>
+              </div>
+              <div class="details">
+                <span><UIcon name="i-lucide-clock-3" />10:30 – 11:00</span>
+                <span><UIcon name="i-lucide-door-open" />{{ copy.room }}</span>
+              </div>
+              <div
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                <p class="status">
+                  <UIcon :name="done ? 'i-lucide-circle-check' : 'i-lucide-circle-dot'" />
+                  {{ status }}
+                </p>
+                <span class="step-label">{{ done ? copy.finished : copy.roles[step]?.name }}</span>
+              </div>
+              <button
+                type="button"
+                class="public-primary"
+                @click="step = done ? 0 : step + 1"
+              >
+                {{ action }}
+                <UIcon :name="done ? 'i-lucide-rotate-ccw' : 'i-lucide-arrow-right'" />
+              </button>
+            </div>
           </div>
         </div>
-        <span
-          class="story-index"
-          aria-hidden="true"
-        >01 <i /> 05</span>
       </section>
 
       <section
-        v-for="(chapter, index) in chapters"
-        :id="index === 0 ? 'capabilities' : index === 1 ? 'workflow' : index === chapters.length - 1 ? 'landing-cta' : `chapter-${index + 1}`"
-        :key="chapter.eyebrow"
-        class="story-chapter"
-        :class="{ 'story-chapter--final': index === chapters.length - 1 }"
-        :aria-labelledby="`chapter-title-${index}`"
+        id="questions"
+        class="public-width questions"
       >
-        <div class="story-copy">
-          <p class="story-eyebrow">
-            <span class="story-eyebrow__number">0{{ index + 1 }}</span>{{ chapter.eyebrow }}
-          </p>
-          <h2
-            :id="`chapter-title-${index}`"
-            class="story-title"
+        <h2>{{ copy.faq }}</h2>
+        <div>
+          <details
+            v-for="([question, answer], index) in copy.questions"
+            :key="index"
           >
-            {{ chapter.title }}
-          </h2>
-          <p class="story-body">
-            {{ chapter.body }}
-          </p>
-          <div
-            v-if="index === chapters.length - 1"
-            class="story-actions story-actions--final"
-          >
-            <a
-              class="landing-primary"
-              href="/login"
-            >{{ copy.openApp }} <span aria-hidden="true">↗</span></a>
-            <a
-              class="landing-secondary"
-              href="https://dentum.online/docs/user-manual/en/"
-            >{{ copy.manual }} <span aria-hidden="true">↗</span></a>
-          </div>
-          <a
-            v-else
-            class="story-next"
-            :href="index === 0 ? '#workflow' : index === chapters.length - 2 ? '#landing-cta' : `#chapter-${index + 2}`"
-          >
-            <span>{{ isRussian ? 'Продолжить' : 'Continue' }}</span><span aria-hidden="true">↓</span>
-          </a>
+            <summary>
+              {{ question }}
+              <UIcon name="i-lucide-plus" />
+            </summary>
+            <p>{{ answer }}</p>
+          </details>
         </div>
-        <span
-          class="story-index"
-          aria-hidden="true"
-        >0{{ index + 2 }} <i /> 05</span>
       </section>
-    </DentumScrollScene>
-
-    <footer class="landing-footer">
-      <a
-        class="landing-brand landing-brand--footer"
-        href="#top"
-        :aria-label="isRussian ? 'Dentum — вверх страницы' : 'Dentum — back to top'"
-      >
-        <span
-          class="landing-brand__symbol"
-          aria-hidden="true"
-        >
-          <svg
-            viewBox="0 0 32 32"
-            fill="none"
-          ><path
-            d="M8.1 5.7c2.6-1.1 5.1.8 7.9.8s5.3-1.9 7.9-.8c3.2 1.3 3.5 5.4 2.2 9.1-1.1 3.1-2.9 5.7-3.6 9.1-.4 1.8-1.2 3.2-2.5 3.2-1.5 0-1.9-2.7-2.6-4.5-.4-1.1-.8-1.6-1.4-1.6s-1 .5-1.4 1.6c-.7 1.8-1.1 4.5-2.6 4.5-1.3 0-2.1-1.4-2.5-3.2-.7-3.4-2.5-6-3.6-9.1C4.6 11.1 4.9 7 8.1 5.7Z"
-            fill="currentColor"
-          /></svg>
-        </span>
-        <span class="landing-brand__word">Dentum</span>
-      </a>
-      <p>{{ copy.footer }}</p>
-      <a
-        class="landing-footer__manual"
-        href="https://dentum.online/docs/user-manual/en/"
-      >{{ copy.manual }} <span aria-hidden="true">↗</span></a>
-      <span class="landing-footer__copyright">© {{ new Date().getFullYear() }} Dentum</span>
+    </main>
+    <footer>
+      <div class="public-width">
+        <span>© {{ new Date().getFullYear() }} Dentum</span>
+        <DentumModelCredit />
+        <NuxtLink to="/login">
+          {{ copy.enter }} <UIcon name="i-lucide-arrow-right" />
+        </NuxtLink>
+      </div>
     </footer>
-  </main>
+  </div>
 </template>
 
 <style scoped>
-.dentum-landing {
-  --landing-ink: #153039;
-  --landing-ink-soft: #36545b;
-  --landing-muted: #627980;
-  --landing-teal: #087f8c;
-  --landing-blue: #31a9ca;
-  --landing-paper: #f4f6f3;
-  --landing-edge: rgba(21, 48, 57, .13);
-  min-height: 100vh;
+.skip { position: fixed; inset: 1rem auto auto 1rem; z-index: 10; background: var(--paper); padding: .75rem; transform: translateY(-180%); }
+.skip:focus { transform: none; }
+.hero {
   overflow: clip;
-  background: var(--landing-paper);
-  color: var(--landing-ink);
-  font-family: 'Inter Variable', Inter, sans-serif;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(110deg, var(--paper) 10%, var(--wash) 50%, var(--sky));
 }
-
-.landing-skip {
-  position: fixed;
-  z-index: 30;
-  top: 8px;
-  left: 8px;
-  padding: 10px 14px;
-  transform: translateY(-160%);
-  border-radius: 6px;
-  background: #fff;
-  color: var(--landing-ink);
-  box-shadow: 0 5px 20px #15303924;
-}
-
-.landing-skip:focus { transform: translateY(0); }
-
-.landing-header {
-  position: fixed;
-  z-index: 20;
-  inset: 0 0 auto;
+.spread {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: 51% 49%;
   align-items: center;
-  min-height: 78px;
-  padding: 0 clamp(22px, 5vw, 78px);
-  border-bottom: 1px solid rgba(21, 48, 57, .09);
-  background: rgba(244, 246, 243, .84);
-  backdrop-filter: blur(18px);
+  padding-block: clamp(1.5rem, 3vw, 3rem);
 }
-
-.landing-brand { display: inline-flex; width: fit-content; align-items: center; gap: 10px; text-decoration: none; color: inherit; }
-.landing-brand__symbol { display: grid; width: 30px; height: 30px; place-items: center; color: var(--landing-teal); }
-.landing-brand__symbol svg { width: 26px; height: 26px; }
-.landing-brand__word { font-size: 18px; font-weight: 700; letter-spacing: -.045em; }
-
-.landing-nav { display: flex; align-items: center; gap: clamp(22px, 3vw, 46px); }
-.landing-nav a, .landing-language, .landing-sign-in { font: inherit; font-size: 12px; font-weight: 600; letter-spacing: .01em; text-decoration: none; color: var(--landing-ink-soft); }
-.landing-nav a { transition: color .18s ease; }
-.landing-nav a:hover, .landing-footer__manual:hover { color: var(--landing-teal); }
-.landing-header__actions { display: flex; align-items: center; justify-content: flex-end; gap: 22px; }
-.landing-language { padding: 8px 3px; border: 0; background: transparent; cursor: pointer; }
-.landing-sign-in { display: inline-flex; align-items: center; gap: 14px; padding: 11px 16px; border: 1px solid var(--landing-edge); border-radius: 5px; transition: border-color .2s, background .2s, color .2s; }
-.landing-sign-in:hover { border-color: var(--landing-ink); background: var(--landing-ink); color: white; }
-
-.dentum-story { position: relative; isolation: isolate; }
-.story-chapter {
-  position: relative;
-  z-index: 1;
+.intro { padding-block: 2rem; z-index: 1; }
+.eyebrow, .sample-label {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  color: var(--accent);
+  font-weight: 650;
+  font-size: .81rem;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.eyebrow::before { content: ""; width: 2rem; height: 2px; background: currentColor; }
+h1 { margin: 1.6rem 0; font-size: clamp(3rem, 5.95vw, 5.2rem); line-height: 1.03; letter-spacing: -.053em; font-weight: 655; }
+h1 span { display: block; color: var(--accent); }
+.description { max-width: 29em; font-size: clamp(1rem, 1.32vw, 1.175rem); color: var(--sub); text-wrap: pretty; }
+.actions, .actions a, .visit, .patient, .details, .details span, .status, footer a {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+}
+.actions { flex-wrap: wrap; gap: 1rem 1.8rem; margin-top: 2.1rem; }
+.actions a { min-height: 48px; font-weight: 600; }
+.actions .iconify, .sample .iconify { font-size: 1.2rem; }
+.visit, .sample {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 18px 45px -12px #083d4527, 0 4px 16px #083d450a;
+}
+.visit {
+  position: absolute;
+  bottom: 19%;
+  left: 0;
+  padding: .95rem 1.3rem .95rem 1rem;
+}
+.symbol { display: grid; place-items: center; background: var(--tint); color: var(--accent); width: 46px; height: 46px; border-radius: 13px; }
+.visit .iconify { font-size: 1.5rem; }
+.visit strong, .patient strong, .roles strong { display: block; font-weight: 655; }
+.visit div span, .patient div span { color: var(--sub); font-size: .875rem; }
+.workflow { padding-block: clamp(3.5rem, 6vw, 6rem); }
+h2 { font-size: clamp(2rem, 3.5vw, 3rem); line-height: 1.12; letter-spacing: -.05em; font-weight: 640; text-wrap: balance; }
+.team, .questions { display: grid; grid-template-columns: 43fr 51fr; gap: 6%; align-items: center; }
+.team { margin-top: 2.6rem; }
+.roles { display: grid; gap: .6rem; }
+.roles button {
   display: grid;
-  grid-template-columns: minmax(330px, 40vw) minmax(0, 1fr);
-  min-height: 100svh;
-  align-items: center;
-  padding: 94px clamp(30px, 8vw, 128px) 54px clamp(30px, 8vw, 128px);
-  scroll-margin-top: 78px;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  text-align: start;
+  gap: 1.2rem;
+  padding: 1.35rem;
+  border-radius: 18px;
+  border: 1px solid transparent;
 }
-
-.story-copy { grid-column: 1; width: min(100%, 570px); padding: 22px 0; }
-.story-copy--hero { padding-top: 64px; }
-.story-eyebrow { display: flex; align-items: center; gap: 12px; margin: 0 0 26px; color: var(--landing-teal); font-size: 10px; font-weight: 700; letter-spacing: .14em; line-height: 1.6; }
-.story-eyebrow__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--landing-teal); box-shadow: 0 0 0 5px rgba(8, 127, 140, .09); }
-.story-eyebrow__number { display: inline-grid; min-width: 26px; height: 22px; place-items: center; border: 1px solid rgba(8, 127, 140, .24); border-radius: 2px; font-size: 9px; letter-spacing: .04em; }
-.story-title { max-width: 590px; margin: 0; font-size: clamp(42px, 5.2vw, 76px); font-weight: 570; letter-spacing: -.071em; line-height: .99; text-wrap: balance; }
-.story-title--hero { max-width: 680px; font-size: clamp(50px, 6.8vw, 96px); white-space: pre-line; }
-.story-body { max-width: 430px; margin: 24px 0 0; color: var(--landing-muted); font-size: clamp(14px, 1.15vw, 16px); line-height: 1.75; text-wrap: pretty; }
-.story-body--hero { max-width: 470px; margin-top: 26px; }
-.story-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 32px; }
-.landing-primary { display: inline-flex; min-height: 48px; align-items: center; justify-content: center; gap: 28px; padding: 0 18px; border: 1px solid var(--landing-ink); border-radius: 4px; background: var(--landing-ink); color: #fff; font-size: 12px; font-weight: 650; text-decoration: none; transition: transform .18s ease, background .18s ease; }
-.landing-primary:hover { transform: translateY(-2px); background: var(--landing-teal); }
-.landing-primary span, .landing-sign-in span { font-size: 15px; line-height: 1; }
-.landing-secondary { display: inline-flex; align-items: center; gap: 9px; min-height: 42px; padding: 0 4px; color: var(--landing-ink-soft); font-size: 12px; font-weight: 600; text-decoration: none; }
-.landing-secondary:hover { color: var(--landing-teal); }
-.landing-secondary__icon { display: grid; width: 23px; height: 23px; place-items: center; border: 1px solid var(--landing-edge); border-radius: 50%; font-size: 13px; }
-.story-caption { display: flex; align-items: center; gap: 12px; margin-top: 62px; color: #849499; font-size: 9px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
-.story-caption__line { width: 28px; height: 1px; background: #91afb3; }
-.story-model-credit { display: none; }
-.story-next { display: inline-flex; align-items: center; gap: 16px; margin-top: 30px; color: var(--landing-ink-soft); font-size: 11px; font-weight: 650; text-decoration: none; }
-.story-next span:last-child { display: grid; width: 26px; height: 26px; place-items: center; border: 1px solid var(--landing-edge); border-radius: 50%; transition: transform .2s; }
-.story-next:hover span:last-child { transform: translateY(3px); }
-.story-index { position: absolute; right: clamp(30px, 5vw, 80px); bottom: 42px; display: flex; align-items: center; gap: 12px; color: #91a0a2; font-size: 9px; font-variant-numeric: tabular-nums; letter-spacing: .08em; }
-.story-index i { display: block; width: 45px; height: 1px; background: #bac6c4; }
-.story-chapter--final .story-title { max-width: 550px; font-size: clamp(42px, 5vw, 72px); }
-
-.landing-footer { position: relative; z-index: 2; display: flex; min-height: 106px; align-items: center; gap: 28px; padding: 20px clamp(22px, 5vw, 78px); border-top: 1px solid var(--landing-edge); background: var(--landing-paper); }
-.landing-brand--footer .landing-brand__symbol { width: 24px; height: 24px; }
-.landing-brand--footer .landing-brand__symbol svg { width: 22px; height: 22px; }
-.landing-brand--footer .landing-brand__word { font-size: 15px; }
-.landing-footer p { margin: 0 auto 0 0; color: var(--landing-muted); font-size: 11px; }
-.landing-footer__manual { color: var(--landing-ink-soft); font-size: 11px; font-weight: 600; text-decoration: none; }
-.landing-footer__copyright { color: #87989b; font-size: 10px; font-variant-numeric: tabular-nums; }
-
-.dentum-landing a:focus-visible, .dentum-landing button:focus-visible { outline: 3px solid #31a9ca; outline-offset: 4px; }
-
-@media (min-width: 1200px) {
-  .story-chapter { grid-template-columns: minmax(420px, 42vw) minmax(0, 1fr); }
-  .story-copy { width: min(100%, 600px); }
+.roles button:hover { background: var(--wash); }
+.roles button[aria-pressed=true] { background: var(--wash); border-color: var(--line); color: var(--accent); }
+.roles .iconify { color: var(--accent); font-size: 1.55rem; margin-top: .18rem; }
+.roles .iconify:last-child { font-size: 1.125rem; margin-top: .4rem; }
+.roles strong, .patient strong { font-size: 1.2rem; }
+.role-summary { display: block; color: var(--sub); margin-top: .35rem; }
+.preview {
+  border-radius: 26px;
+  background: linear-gradient(135deg, var(--wash), var(--sky));
+  padding: clamp(1rem, 3.6vw, 3.5rem);
 }
-
-@media (max-width: 760px) {
-  .landing-header { min-height: 66px; grid-template-columns: 1fr auto; padding: 0 18px; }
-  .landing-brand__symbol { width: 25px; height: 25px; }
-  .landing-brand__symbol svg { width: 23px; height: 23px; }
-  .landing-brand__word { font-size: 16px; }
-  .landing-nav { display: none; }
-  .landing-header__actions { gap: 13px; }
-  .landing-sign-in { gap: 8px; padding: 9px 11px; font-size: 11px; }
-  .landing-language { font-size: 11px; }
-  .story-chapter { display: flex; min-height: 100svh; align-items: flex-end; padding: 0 18px max(9svh, 48px); scroll-margin-top: 66px; }
-  .story-copy, .story-copy--hero { width: 100%; max-width: none; padding: 20px 19px 22px; border: 1px solid rgba(21, 48, 57, .08); border-radius: 10px; background: rgba(250, 251, 249, .94); box-shadow: 0 16px 48px rgba(21, 48, 57, .07); backdrop-filter: blur(14px); }
-  .story-eyebrow { gap: 9px; margin-bottom: 15px; font-size: 9px; letter-spacing: .11em; }
-  .story-title, .story-title--hero, .story-chapter--final .story-title { max-width: 560px; font-size: clamp(34px, 9vw, 50px); letter-spacing: -.065em; line-height: 1.02; }
-  .story-body, .story-body--hero { max-width: 540px; margin-top: 14px; font-size: 13px; line-height: 1.6; }
-  .story-actions { gap: 10px; margin-top: 19px; }
-  .story-model-credit { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: 10px; color: #87989b; font-size: 7px; line-height: 1.4; }
-  .story-model-credit a { color: inherit; text-decoration: underline; text-decoration-color: rgba(135, 152, 155, .45); text-underline-offset: 2px; }
-  .landing-primary { min-height: 43px; gap: 16px; padding: 0 13px; font-size: 11px; }
-  .landing-secondary { font-size: 11px; }
-  .story-caption, .story-next { display: none; }
-  .story-index { right: 21px; bottom: 18px; z-index: 3; gap: 8px; font-size: 8px; }
-  .story-index i { width: 26px; }
-  .landing-footer { flex-wrap: wrap; gap: 16px; padding: 22px 19px; }
-  .landing-footer p { order: 3; flex-basis: 100%; font-size: 10px; }
-  .landing-footer__manual { margin-left: auto; font-size: 10px; }
-  .landing-footer__copyright { font-size: 9px; }
+.sample { padding: clamp(1.25rem, 2.4vw, 2rem); max-width: 26rem; margin-inline: auto; }
+.sample-label { font-size: .73rem; }
+.patient { margin-block: 1.5rem 1rem; }
+.patient .symbol { border-radius: 50%; font-weight: 650; }
+.details { gap: .6rem 1.5rem; flex-wrap: wrap; color: var(--sub); font-size: .9rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.details span { gap: .45rem; }
+.status { color: var(--accent); margin-top: 1rem; font-weight: 620; gap: .45rem; }
+.step-label { display: block; min-height: 3.1em; font-size: .875rem; color: var(--sub); }
+.sample button { width: 100%; min-height: 46px; padding: .62rem; }
+.questions { border-top: 1px solid var(--line); padding-block: 4rem; align-items: start; }
+details { border-bottom: 1px solid var(--line); }
+summary { display: flex; justify-content: space-between; align-items: center; font-weight: 600; gap: 1rem; font-size: 1.125rem; padding-block: 1.15rem; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary .iconify { font-size: 1.4rem; color: var(--accent); flex: none; }
+details[open] .iconify { transform: rotate(45deg); }
+details p { margin-bottom: 1.5rem; color: var(--sub); }
+footer { background: var(--wash); border-top: 1px solid var(--line); }
+footer div { padding-block: 1.6rem; display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center; font-size: .875rem; }
+footer a { font-weight: 620; min-height: 44px; }
+@media (max-width: 975px) {
+  .roles button { padding: 1rem; gap: .8rem; }
+  .team { gap: 2%; grid-template-columns: 1fr 1fr; }
+  .actions { gap: .5rem 1rem; font-size: .93rem; }
+  .actions .public-primary { padding-inline: 1rem; }
+  .visit { bottom: 14%; font-size: .9rem; padding: .8rem; }
+  .visit div span { font-size: .8rem; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .landing-sign-in, .landing-primary, .story-next span:last-child, .landing-nav a { transition: none; }
+@media (max-width: 800px) {
+  .spread, .team, .questions { grid-template-columns: 100%; gap: 1.5rem; }
+  .spread { justify-items: center; gap: .25rem; }
+  .intro { padding-block: 1.7rem 0; text-align: center; }
+  .eyebrow, .actions { justify-content: center; }
+  .eyebrow { font-size: .7rem; }
+  .eyebrow::before { display: none; }
+  h1 { font-size: clamp(2.5rem, 11vw, 4.5rem); margin-block: 1.1rem; }
+  .description { margin-inline: auto; }
+  .actions { margin-top: 1.35rem; }
+  .visit { bottom: 2%; }
+  .spread .model { max-width: 27rem; }
+  .team { margin-top: 1.3rem; }
+  .roles { gap: .3rem; }
+  .roles button { align-items: center; padding: .85rem; }
+  .roles strong { font-size: 1rem; }
+  .roles .iconify { margin: 0; }
+  .role-summary { font-size: .92rem; }
+  .roles button[aria-pressed=false] .role-summary { display: none; }
+  .questions { padding-block: 3rem; }
+  footer .public-width :deep(small) { order: 3; width: 100%; }
+}
+@media (max-width: 400px) {
+  .actions { flex-direction: column; }
+  .actions a { width: 100%; justify-content: center; }
+  .visit { gap: .45rem; padding: .6rem .7rem; }
+  .symbol { width: 37px; height: 37px; }
+  .preview { padding: .75rem; }
+  .sample { padding: 1rem; }
+  .sample button { font-size: .88rem; }
 }
 </style>

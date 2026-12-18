@@ -15,6 +15,7 @@ interface ModeBadges {
 
 const props = defineProps<{
   modelValue: ClinicalMode
+  available?: ClinicalMode[]
   badges?: ModeBadges
 }>()
 
@@ -50,7 +51,7 @@ const options = computed(() => [
     icon: 'i-lucide-history',
     badge: props.badges?.history
   }
-])
+].filter(option => !props.available || props.available.includes(option.value as ClinicalMode)))
 
 function handleKeydown(event: KeyboardEvent, index: number) {
   let nextIndex = index
@@ -83,7 +84,7 @@ function handleKeydown(event: KeyboardEvent, index: number) {
 <template>
   <div
     ref="tablist"
-    class="clinical-mode-nav grid grid-cols-2 gap-2 md:grid-cols-4"
+    class="clinical-mode-nav grid gap-1 rounded-xl border border-default bg-surface p-1"
     role="tablist"
     :aria-label="t('patientDetail.tabs.clinical')"
   >
@@ -97,24 +98,18 @@ function handleKeydown(event: KeyboardEvent, index: number) {
       :aria-selected="modelValue === option.value"
       aria-controls="clinical-mode-panel"
       :tabindex="modelValue === option.value ? 0 : -1"
-      class="clinical-mode-button group flex min-w-0 items-center gap-2.5 rounded-token-lg border px-3 py-2.5 text-start"
+      class="clinical-mode-button flex min-w-0 min-h-11 items-center justify-center gap-2 rounded-lg px-2 py-2"
       :class="{ 'is-active': modelValue === option.value }"
       @click="emit('update:modelValue', option.value as ClinicalMode)"
       @keydown="handleKeydown($event, index)"
     >
-      <span
-        class="clinical-mode-icon flex size-10 shrink-0 items-center justify-center rounded-token-md"
-        :class="modelValue === option.value ? 'is-active' : ''"
-      >
-        <UIcon
-          :name="option.icon"
-          class="size-5"
-        />
-      </span>
-      <span class="min-w-0 flex-1">
-        <span class="clinical-mode-label block text-ui font-semibold leading-tight">
-          {{ option.label }}
-        </span>
+      <UIcon
+        :name="option.icon"
+        class="size-4 shrink-0"
+        aria-hidden="true"
+      />
+      <span class="min-w-0 text-sm font-semibold leading-tight [overflow-wrap:anywhere]">
+        {{ option.label }}
       </span>
       <UBadge
         v-if="option.badge != null && option.badge !== ''"
@@ -125,70 +120,42 @@ function handleKeydown(event: KeyboardEvent, index: number) {
       >
         {{ option.badge }}
       </UBadge>
-      <UIcon
-        name="i-lucide-chevron-right"
-        class="clinical-mode-chevron size-4 shrink-0 text-subtle"
-        aria-hidden="true"
-      />
     </button>
   </div>
 </template>
 
 <style scoped>
+.clinical-mode-nav {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+}
+
+@media (max-width: 40rem) {
+  .clinical-mode-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .clinical-mode-button {
-  min-height: 3.75rem;
-  border-color: var(--color-border);
-  background-color: var(--color-surface);
   color: var(--color-text-muted);
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease,
-    box-shadow 160ms ease,
-    color 160ms ease;
+  transition: background-color 160ms ease, color 160ms ease;
   touch-action: manipulation;
 }
 
 .clinical-mode-button:hover {
-  border-color: var(--color-border-strong);
-  background-color: var(--color-surface-muted);
+  background: var(--color-surface-muted);
   color: var(--color-text);
 }
 
 .clinical-mode-button:focus-visible {
-  outline: 3px solid color-mix(in oklab, var(--color-primary-accent) 42%, transparent);
-  outline-offset: 2px;
+  outline: 2px solid var(--color-primary-accent);
 }
 
 .clinical-mode-button.is-active {
-  border-color: var(--color-primary-accent);
-  background-color: var(--color-primary-soft);
+  background: var(--color-primary-soft);
   color: var(--color-primary-soft-text);
-  box-shadow: var(--shadow-xs);
-}
-
-.clinical-mode-icon {
-  background-color: var(--color-surface-muted);
-  color: var(--color-text-muted);
-}
-
-.clinical-mode-icon.is-active {
-  background-color: var(--color-surface);
-  color: var(--color-primary-accent);
-}
-
-.clinical-mode-chevron {
-  transition: transform 160ms ease;
-}
-
-.clinical-mode-button.is-active .clinical-mode-chevron {
-  color: var(--color-primary-accent);
-  transform: translateX(2px);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .clinical-mode-button,
-  .clinical-mode-chevron {
-    transition: none;
-  }
+  .clinical-mode-button { transition: none; }
 }
 </style>

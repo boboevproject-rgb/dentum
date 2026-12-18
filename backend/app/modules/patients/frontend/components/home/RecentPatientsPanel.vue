@@ -89,13 +89,13 @@ function relative(iso: string): string {
             />
           </template>
           <template #title>
-            {{ p.first_name }} {{ p.last_name }}
+            <span class="whitespace-normal break-words">{{ p.last_name }} {{ p.first_name }}</span>
           </template>
           <template #subtitle>
             <span dir="ltr">{{ p.phone || p.email || '—' }}</span>
           </template>
           <template #meta>
-            <span class="text-caption text-subtle tnum">
+            <span class="hidden sm:inline text-caption text-subtle tnum">
               {{ relative(p.created_at) }}
             </span>
           </template>

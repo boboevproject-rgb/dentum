@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "profile": "Mi perfil",
+    "searchHint": "Escribe al menos dos caracteres",
+    "modulesError": "No se pudieron cargar los módulos",
+    "dentist": "Agenda del dentista",
+    "assistant": "Agenda del asistente",
+    "receptionist": "Recepción",
+    "mine": "Mis citas",
+    "clinic": "Toda la clínica",
+    "chart": "Ficha",
+    "remaining": "Próximas",
+    "waiting": "En espera",
+    "complete": "Completadas",
+    "noMatch": "No hay citas con estos filtros",
+    "visits": "Citas"
+  },
   "app": {
     "name": "Dentum",
     "tagline": "Gestión de clínica dental",
@@ -166,6 +182,7 @@
     "linkError": "Error al vincular el adjunto"
   },
   "patients": {
+    "restore": "Restaurar paciente",
     "title": "Pacientes",
     "create": "Nuevo paciente",
     "edit": "Editar paciente",
@@ -852,6 +869,30 @@
     "tooth": "Diente"
   },
   "appointments": {
+    "schedule": {
+      "list": "Lista",
+      "slots": "Huecos libres",
+      "board": "Cola",
+      "mine": "Mis citas",
+      "all": "Todas las citas",
+      "allDoctors": "Todos los profesionales",
+      "allRooms": "Todos los gabinetes",
+      "clear": "Restablecer filtros",
+      "search": "Buscar por nombre o teléfono",
+      "notFound": "No hay citas con estos filtros",
+      "refresh": "Actualizar agenda",
+      "selectRoom": "Elegir gabinete",
+      "card": "Ficha",
+      "details": "Cita",
+      "timeError": "Elige una hora y una duración dentro del mismo día.",
+      "invalidPatient": "No se pudo abrir este paciente. Revisa la ficha o vuelve a seleccionarlo.",
+      "conflictConfirm": "¿Guardar la cita aunque se solape?",
+      "end": "Hora de fin",
+      "unknown": "Sin especificar",
+      "view": "Ver cita",
+      "noPermission": "No tienes permiso para crear citas.",
+      "checkFailed": "No se pudo comprobar la disponibilidad. Vuelve a intentarlo."
+    },
     "title": "Agenda",
     "checkin": {
       "qr": "QR de registro",

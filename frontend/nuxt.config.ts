@@ -1,5 +1,5 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 
 /**
@@ -14,7 +14,7 @@ function loadModuleLayers(): {
   names: string[]
   routes: Record<string, string>
 } {
-  const path = resolve(__dirname, 'modules.json')
+  const path = resolve(import.meta.dirname, 'modules.json')
   try {
     const raw = readFileSync(path, 'utf-8')
     const payload = JSON.parse(raw) as {
@@ -28,8 +28,12 @@ function loadModuleLayers(): {
     for (const m of modules) {
       for (const r of m.routes ?? []) routes[r] = m.name
     }
+    // The checked-in manifest uses the container mount. Outside Docker
+    // use the repository's symlink without rewriting the tracked manifest.
+    const layers = Array.isArray(payload.layers) ? payload.layers : []
+    const local = !existsSync('/module_layers') && existsSync(resolve(import.meta.dirname, 'module_layers'))
     return {
-      layers: Array.isArray(payload.layers) ? payload.layers : [],
+      layers: local ? layers.map(layer => layer.replace(/^\/module_layers\//, './module_layers/')) : layers,
       names: modules.map(m => m.name),
       routes
     }
@@ -43,7 +47,7 @@ function loadModuleLayers(): {
 }
 
 const { layers: moduleLayers, names: moduleLayerNames, routes: moduleRoutes } = loadModuleLayers()
-const modulesJsonPath = resolve(__dirname, 'modules.json')
+const modulesJsonPath = resolve(import.meta.dirname, 'modules.json')
 // Layers referenced by a path inside this directory (`./module_layers/...`,
 // the symlink CI and ESLint use). Nuxt only auto-includes layers that live
 // outside rootDir or under `layers/*/app` in the generated tsconfig, so
@@ -96,6 +100,10 @@ export default defineNuxtConfig({
     preference: 'light',
     fallback: 'light'
   },
+
+  // Local Inter and Cairo files are bundled in main.css. Avoid remote
+  // discovery on every build, including for the guest pages.
+  ui: { fonts: false },
 
   runtimeConfig: {
     // Server-side only (for SSR inside Docker)
@@ -171,15 +179,6 @@ export default defineNuxtConfig({
         braceStyle: '1tbs'
       }
     }
-  },
-
-  // Inter Variable is already bundled locally through @fontsource-variable/inter.
-  // Prevent @nuxt/fonts from trying to resolve it through a remote provider during
-  // production builds, which makes image builds depend on external font-service uptime.
-  fonts: {
-    families: [
-      { name: 'Inter Variable', provider: 'none' }
-    ]
   },
 
   i18n: {

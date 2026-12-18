@@ -4,6 +4,7 @@
  */
 
 import type { Appointment, PaginatedResponse } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 import { parseWallClock } from '~~/app/utils/wallClock'
 
 const props = defineProps<{
@@ -17,6 +18,7 @@ const { t, locale } = useI18n()
 // `checked_in` / `in_treatment`.
 const { statusLabel } = useAppointmentStatus()
 const api = useApi()
+const { can } = usePermissions()
 const router = useRouter()
 
 const appointments = ref<Appointment[]>([])
@@ -25,32 +27,42 @@ const currentPage = ref(1)
 const pageSize = 20
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
 const isLoading = ref(false)
+const failed = ref(false)
+let request = 0
 
 async function loadAppointments() {
+  const ticket = ++request
   isLoading.value = true
+  failed.value = false
   try {
     const params = new URLSearchParams({
       patient_id: props.patientId,
+      order: 'desc',
       page: String(currentPage.value),
       page_size: String(pageSize)
     })
     const response = await api.get<PaginatedResponse<Appointment>>(
-      `/api/v1/agenda/appointments?${params.toString()}`
+      `/api/v1/agenda/appointments?${params.toString()}`,
+      { errorToast: false }
     )
+    if (ticket !== request) return
     appointments.value = response.data
     total.value = response.total
   } catch {
+    if (ticket !== request) return
+    failed.value = true
     appointments.value = []
     total.value = 0
   } finally {
-    isLoading.value = false
+    if (ticket === request) isLoading.value = false
   }
 }
 
 watch(currentPage, loadAppointments)
 watch(() => props.patientId, () => {
-  currentPage.value = 1
-  loadAppointments()
+  appointments.value = []
+  if (currentPage.value === 1) void loadAppointments()
+  else currentPage.value = 1
 })
 
 onMounted(loadAppointments)
@@ -91,14 +103,14 @@ function getStatusColor(appointmentStatus: string): BadgeColor {
 
 function goToAppointment(appointment: Appointment) {
   const date = appointment.start_time.split('T')[0]
-  router.push(`/appointments?highlight=${appointment.id}&date=${date}`)
+  router.push(`/appointments?highlight=${appointment.id}&date=${date}&open=1`)
 }
 </script>
 
 <template>
   <div class="appointments-mode">
     <!-- Header -->
-    <div class="flex items-center justify-between mb-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <h3 class="text-h2 text-default font-semibold flex min-w-0 items-center gap-2">
         <UIcon
           name="i-lucide-calendar"
@@ -115,6 +127,7 @@ function goToAppointment(appointment: Appointment) {
         </UBadge>
       </h3>
       <UButton
+        v-if="can(PERMISSIONS.appointments.write)"
         size="sm"
         icon="i-lucide-plus"
         color="primary"
@@ -136,6 +149,14 @@ function goToAppointment(appointment: Appointment) {
       />
     </div>
 
+    <UAlert
+      v-else-if="failed"
+      color="error"
+      variant="soft"
+      :title="t('appointments.loadError')"
+      :actions="[{ label: t('common.retry'), onClick: () => loadAppointments() }]"
+    />
+
     <!-- Empty state -->
     <UCard
       v-else-if="total === 0"
@@ -149,6 +170,7 @@ function goToAppointment(appointment: Appointment) {
         {{ t('patientDetail.noAppointments') }}
       </p>
       <UButton
+        v-if="can(PERMISSIONS.appointments.write)"
         :to="`/appointments?patient_id=${patientId}`"
         icon="i-lucide-plus"
       >
@@ -169,7 +191,7 @@ function goToAppointment(appointment: Appointment) {
         >
           <button
             type="button"
-            class="appointment-row flex min-h-16 w-full items-center justify-between gap-3 rounded-token-md px-2 py-3 text-start"
+            class="appointment-row flex min-h-16 w-full flex-wrap items-center justify-between gap-3 rounded-token-md px-2 py-3 text-start"
             :aria-label="formatDateTime(appointment.start_time) + ' — ' + (appointment.treatment_type || '')"
             @click="goToAppointment(appointment)"
           >
@@ -185,7 +207,7 @@ function goToAppointment(appointment: Appointment) {
                   {{ formatDateTime(appointment.start_time) }}
                 </span>
                 <span class="mt-0.5 block truncate text-caption text-muted">
-                  {{ appointment.treatment_type || '-' }}
+                  {{ appointment.treatment_type || appointment.professional?.last_name || appointment.cabinet || '—' }}
                 </span>
               </span>
             </span>

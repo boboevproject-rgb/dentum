@@ -1,15 +1,16 @@
 """Business logic service for odontogram module."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.events import event_bus
 from app.core.events.types import EventType
+from app.core.utils.dates import clinic_zone_for
 from app.modules.catalog.models import TreatmentCatalogItem, TreatmentOdontogramMapping
 from app.modules.catalog.pricing import (
     PricingTooth,
@@ -384,44 +385,35 @@ class OdontogramService:
 
     @staticmethod
     async def get_timeline_dates(db: AsyncSession, clinic_id: UUID, patient_id: UUID) -> list[dict]:
-        history_dates = await db.execute(
-            select(
-                func.date(OdontogramHistory.changed_at).label("change_date"),
-                func.count().label("count"),
-            )
-            .where(
+        # PostgreSQL casts a timestamptz to a date in the session timezone.
+        # Convert each instant to the clinic's wall clock before grouping.
+        zone = await clinic_zone_for(db, clinic_id)
+        changed = func.date(func.timezone(zone.key, OdontogramHistory.changed_at))
+        recorded = func.date(func.timezone(zone.key, Treatment.recorded_at))
+        performed = func.date(func.timezone(zone.key, Treatment.performed_at))
+        patient_treatments = (Treatment.clinic_id == clinic_id, Treatment.patient_id == patient_id)
+        changes = union_all(
+            select(changed.label("day")).where(
                 OdontogramHistory.clinic_id == clinic_id,
                 OdontogramHistory.patient_id == patient_id,
-            )
-            .group_by(func.date(OdontogramHistory.changed_at))
+            ),
+            select(recorded).where(*patient_treatments),
+            # Count a subsequent completion, but not a second event when
+            # recording an existing condition and performing it on one day.
+            select(performed).where(*patient_treatments, performed != recorded),
+        ).subquery()
+        rows = await db.execute(
+            select(changes.c.day, func.count()).group_by(changes.c.day).order_by(changes.c.day)
         )
-        history_results = {row.change_date: row.count for row in history_dates.all()}
-
-        treatment_dates = await db.execute(
-            select(
-                func.date(Treatment.recorded_at).label("recorded_date"),
-                func.count().label("count"),
-            )
-            .where(Treatment.clinic_id == clinic_id, Treatment.patient_id == patient_id)
-            .group_by(func.date(Treatment.recorded_at))
-        )
-        treatment_results = {row.recorded_date: row.count for row in treatment_dates.all()}
-
-        all_dates: dict[date, int] = {}
-        for d, c in history_results.items():
-            all_dates[d] = all_dates.get(d, 0) + c
-        for d, c in treatment_results.items():
-            all_dates[d] = all_dates.get(d, 0) + c
-        return [
-            {"date": d.isoformat(), "change_count": c}
-            for d, c in sorted(all_dates.items(), key=lambda x: x[0])
-        ]
+        return [{"date": day.isoformat(), "change_count": count} for day, count in rows]
 
     @staticmethod
     async def get_odontogram_at_date(
         db: AsyncSession, clinic_id: UUID, patient_id: UUID, target_date: date
     ) -> dict:
-        target_dt = datetime.combine(target_date, datetime.max.time()).replace(tzinfo=UTC)
+        # End of this local day also covers 23- and 25-hour daylight-saving days.
+        zone = await clinic_zone_for(db, clinic_id)
+        target_dt = datetime.combine(target_date, time.max, tzinfo=zone)
 
         history_result = await db.execute(
             select(OdontogramHistory)
@@ -473,10 +465,24 @@ class OdontogramService:
             elif entry.change_type == "note" and entry.notes:
                 tooth["notes"] = entry.notes
 
-        return {
-            "teeth": list(teeth_state.values()),
-            "treatments": [build_treatment_response(t) for t in treatments],
-        }
+        snapshot = []
+        for treatment in treatments:
+            row = build_treatment_response(treatment)
+            # Keep ISO offsets in clinic time on historical rows so that
+            # clients see the same calendar date as the timeline.
+            row["recorded_at"] = treatment.recorded_at.astimezone(zone)
+            if treatment.performed_at and treatment.performed_at > target_dt:
+                row.update(
+                    status=TreatmentStatus.PLANNED.value,
+                    performed_at=None,
+                    performed_by=None,
+                    performed_by_name=None,
+                )
+            elif treatment.performed_at:
+                row["performed_at"] = treatment.performed_at.astimezone(zone)
+            snapshot.append(row)
+
+        return {"teeth": list(teeth_state.values()), "treatments": snapshot}
 
 
 class TreatmentService:

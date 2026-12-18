@@ -6,6 +6,7 @@
  * Provides actions: view, activate, generate budget.
  */
 
+import { PERMISSIONS } from '~~/app/config/permissions'
 import type { TreatmentPlan } from '~~/app/types'
 
 const props = defineProps<{
@@ -21,13 +22,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   'view-plan': [planId: string]
   'create-plan': []
-  'activate-plan': [plan: TreatmentPlan]
   'generate-budget': [plan: TreatmentPlan]
   'schedule': [plan: TreatmentPlan]
   'update:page': [value: number]
 }>()
 
 const { t } = useI18n()
+const { can } = usePermissions()
 
 // Group plans by status for display order. Covers every status the
 // state machine emits (draft → pending → active → completed, plus
@@ -54,6 +55,7 @@ const hasPlans = computed(() => props.plans.length > 0)
     >
       <template #action>
         <UButton
+          v-if="can(PERMISSIONS.treatmentPlans.write)"
           color="primary"
           size="sm"
           icon="i-lucide-plus"
@@ -85,6 +87,7 @@ const hasPlans = computed(() => props.plans.length > 0)
           {{ t('treatmentPlans.empty') }}
         </p>
         <UButton
+          v-if="can(PERMISSIONS.treatmentPlans.write)"
           color="primary"
           icon="i-lucide-plus"
           @click="emit('create-plan')"
@@ -108,14 +111,13 @@ const hasPlans = computed(() => props.plans.length > 0)
           />
           {{ t('clinical.plans.active') }}
         </h4>
-        <div class="grid gap-[var(--density-gap,0.75rem)]">
+        <div class="grid gap-[var(--density-gap,0.75rem)] xl:grid-cols-2">
           <TreatmentPlanMiniCard
             v-for="plan in activePlans"
             :key="plan.id"
             :plan="plan"
             is-active
             @view="emit('view-plan', plan.id)"
-            @activate="emit('activate-plan', plan)"
             @generate-budget="emit('generate-budget', plan)"
             @schedule="emit('schedule', plan)"
           />
@@ -134,13 +136,12 @@ const hasPlans = computed(() => props.plans.length > 0)
           />
           {{ t('clinical.plans.pending') }}
         </h4>
-        <div class="grid gap-[var(--density-gap,0.75rem)]">
+        <div class="grid gap-[var(--density-gap,0.75rem)] xl:grid-cols-2">
           <TreatmentPlanMiniCard
             v-for="plan in pendingPlans"
             :key="plan.id"
             :plan="plan"
             @view="emit('view-plan', plan.id)"
-            @activate="emit('activate-plan', plan)"
             @generate-budget="emit('generate-budget', plan)"
             @schedule="emit('schedule', plan)"
           />
@@ -159,13 +160,12 @@ const hasPlans = computed(() => props.plans.length > 0)
           />
           {{ t('clinical.plans.drafts') }}
         </h4>
-        <div class="grid gap-[var(--density-gap,0.75rem)]">
+        <div class="grid gap-[var(--density-gap,0.75rem)] xl:grid-cols-2">
           <TreatmentPlanMiniCard
             v-for="plan in draftPlans"
             :key="plan.id"
             :plan="plan"
             @view="emit('view-plan', plan.id)"
-            @activate="emit('activate-plan', plan)"
             @schedule="emit('schedule', plan)"
           />
         </div>
@@ -183,7 +183,7 @@ const hasPlans = computed(() => props.plans.length > 0)
           />
           {{ t('clinical.plans.other') }}
         </h4>
-        <div class="grid gap-[var(--density-gap,0.75rem)]">
+        <div class="grid gap-[var(--density-gap,0.75rem)] xl:grid-cols-2">
           <TreatmentPlanMiniCard
             v-for="plan in otherPlans"
             :key="plan.id"
@@ -204,7 +204,7 @@ const hasPlans = computed(() => props.plans.length > 0)
         class="mt-4"
       >
         <template #completed>
-          <div class="grid gap-[var(--density-gap,0.75rem)] pt-2">
+          <div class="grid gap-[var(--density-gap,0.75rem)] xl:grid-cols-2 pt-2">
             <TreatmentPlanMiniCard
               v-for="plan in completedPlans"
               :key="plan.id"
@@ -227,7 +227,7 @@ const hasPlans = computed(() => props.plans.length > 0)
         class="mt-4"
       >
         <template #closed>
-          <div class="grid gap-[var(--density-gap,0.75rem)] pt-2">
+          <div class="grid gap-[var(--density-gap,0.75rem)] xl:grid-cols-2 pt-2">
             <TreatmentPlanMiniCard
               v-for="plan in closedPlans"
               :key="plan.id"

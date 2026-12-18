@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "profile": "Il mio profilo",
+    "searchHint": "Inserisci almeno due caratteri",
+    "modulesError": "Impossibile caricare i moduli",
+    "dentist": "Agenda del dentista",
+    "assistant": "Agenda dell’assistente",
+    "receptionist": "Accettazione",
+    "mine": "I miei appuntamenti",
+    "clinic": "Tutta la clinica",
+    "chart": "Cartella",
+    "remaining": "In programma",
+    "waiting": "In attesa",
+    "complete": "Completati",
+    "noMatch": "Nessun appuntamento corrispondente",
+    "visits": "Appuntamenti"
+  },
   "app": {
     "name": "Dentum",
     "tagline": "Gestione dello studio dentistico",
@@ -166,6 +182,7 @@
     "linkError": "Errore nel collegamento dell'allegato"
   },
   "patients": {
+    "restore": "Ripristina paziente",
     "title": "Pazienti",
     "create": "Nuovo paziente",
     "edit": "Modifica paziente",
@@ -852,6 +869,30 @@
     "tooth": "Dente"
   },
   "appointments": {
+    "schedule": {
+      "list": "Elenco",
+      "slots": "Orari liberi",
+      "board": "Coda",
+      "mine": "Le mie visite",
+      "all": "Tutte le visite",
+      "allDoctors": "Tutti i professionisti",
+      "allRooms": "Tutti gli studi",
+      "clear": "Azzera filtri",
+      "search": "Cerca per nome o telefono",
+      "notFound": "Nessun appuntamento con questi filtri",
+      "refresh": "Aggiorna agenda",
+      "selectRoom": "Scegli studio",
+      "card": "Cartella",
+      "details": "Appuntamento",
+      "timeError": "Scegli un orario e una durata nello stesso giorno.",
+      "invalidPatient": "Impossibile aprire il paziente. Controlla la cartella o seleziona di nuovo il paziente.",
+      "conflictConfirm": "Salvare nonostante la sovrapposizione?",
+      "end": "Ora di fine",
+      "unknown": "Non specificato",
+      "view": "Vedi appuntamento",
+      "noPermission": "Non hai il permesso di prenotare appuntamenti.",
+      "checkFailed": "Impossibile verificare la disponibilità. Riprova."
+    },
     "title": "Agenda",
     "checkin": {
       "qr": "QR di accettazione",

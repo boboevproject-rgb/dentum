@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { SchedulingSummary } from '../../composables/useReports'
 import type { BillingSummary } from '~~/app/types'
-import { toISODate } from '~~/app/utils/wallClock'
+import { clinicToday, parseDateOnly, toISODate } from '~~/app/utils/wallClock'
 
 defineProps<{ ctx?: unknown }>()
 
 const { t } = useI18n()
+const { currentClinic } = useClinicState()
+let generation = 0
 const { fetchSchedulingSummary, fetchBillingSummary } = useReports()
 
 const pending = ref(true)
@@ -19,8 +21,9 @@ const previous = ref<{ sched: SchedulingSummary | null, bill: BillingSummary | n
 })
 
 async function load() {
-  const now = new Date()
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const request = ++generation
+  if (!currentClinic.value) return
+  const end = parseDateOnly(clinicToday(currentClinic.value.timezone))
   const start = new Date(end)
   start.setDate(end.getDate() - 6)
   const prevEnd = new Date(start)
@@ -35,13 +38,13 @@ async function load() {
     fetchBillingSummary(toISODate(prevStart), toISODate(prevEnd))
   ])
 
+  if (request !== generation) return
   current.value = { sched: cs, bill: cb }
   previous.value = { sched: ps, bill: pb }
   pending.value = false
 }
 
-onMounted(load)
-onActivated(load)
+watch([() => currentClinic.value?.id, () => currentClinic.value?.timezone], load, { immediate: true })
 
 const { format: formatMoney } = useCurrency()
 

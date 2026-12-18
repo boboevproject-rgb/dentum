@@ -10,6 +10,7 @@
 import type { Appointment, Professional } from '~~/app/types'
 import type { TimelineEntry, FreeSlotEntry, BusyEntry, BlockedEntry } from '../../composables/useFreeSlots'
 import { formatDuration } from '../../composables/useFreeSlots'
+import { PERMISSIONS } from '~~/app/config/permissions'
 import { parseWallClock } from '~~/app/utils/wallClock'
 
 interface ProfessionalWithColor extends Professional {
@@ -29,6 +30,7 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 const notesIndicator = useAppointmentNotesIndicator()
+const { can } = usePermissions()
 
 function isFree(e: TimelineEntry): e is FreeSlotEntry {
   return e.type === 'free'
@@ -182,6 +184,7 @@ function entryKey(e: TimelineEntry, i: number): string {
         v-else-if="isFree(entry) && entry.qualifies"
         type="button"
         class="group w-full flex items-stretch gap-3 px-3 py-3 text-start transition-colors min-h-[64px] bg-[var(--color-primary-soft)]/40 hover:bg-[var(--color-primary-soft)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+        :disabled="!can(PERMISSIONS.appointments.write)"
         :aria-label="freeAriaLabel(entry)"
         @click="emit('free-slot-tap', entry)"
       >
@@ -221,6 +224,7 @@ function entryKey(e: TimelineEntry, i: number): string {
         v-else-if="isFree(entry)"
         type="button"
         class="w-full flex items-center gap-3 px-3 py-2 text-start text-caption text-muted opacity-60 hover:opacity-100 transition-opacity min-h-[44px]"
+        :disabled="!can(PERMISSIONS.appointments.write)"
         :aria-label="freeAriaLabel(entry)"
         @click="emit('free-slot-tap', entry)"
       >

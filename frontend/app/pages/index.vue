@@ -27,7 +27,7 @@ const { t } = useI18n()
     v-else
     name="default"
   >
-    <div class="space-y-8">
+    <div class="space-y-5">
       <HomeGreeting />
 
       <!--
@@ -39,47 +39,36 @@ const { t } = useI18n()
       slot-driven region is client-only.
     -->
       <ClientOnly>
-        <section
-          v-if="heroEntries.length > 0"
-          class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
-        >
-          <ModuleSlot
-            name="dashboard.hero"
-            :ctx="{}"
-          />
-        </section>
-
-        <section v-if="timelineEntries.length > 0">
-          <ModuleSlot
-            name="dashboard.timeline"
-            :ctx="{}"
-          />
-        </section>
-
-        <section
-          v-if="attentionEntries.length > 0 || activityEntries.length > 0"
-          class="grid grid-cols-1 lg:grid-cols-2 gap-6"
-        >
+        <div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(300px,29%)]">
           <div
-            v-if="attentionEntries.length > 0"
-            class="space-y-6"
+            v-if="timelineEntries.length || activityEntries.length"
+            class="min-w-0 space-y-5"
+            :class="{ 'xl:col-span-2': !attentionEntries.length && !heroEntries.length }"
           >
             <ModuleSlot
-              name="dashboard.attention"
+              name="dashboard.timeline"
               :ctx="{}"
             />
-          </div>
-          <div
-            v-if="activityEntries.length > 0"
-            class="space-y-6"
-            :class="{ 'lg:col-span-2': attentionEntries.length === 0 }"
-          >
             <ModuleSlot
               name="dashboard.activity"
               :ctx="{}"
             />
           </div>
-        </section>
+          <div
+            v-if="attentionEntries.length || heroEntries.length"
+            class="min-w-0 space-y-5"
+            :class="{ 'xl:col-span-2': !timelineEntries.length && !activityEntries.length }"
+          >
+            <ModuleSlot
+              name="dashboard.attention"
+              :ctx="{}"
+            />
+            <ModuleSlot
+              name="dashboard.hero"
+              :ctx="{}"
+            />
+          </div>
+        </div>
 
         <section v-if="widgetEntries.length > 0">
           <ModuleSlot
@@ -95,6 +84,9 @@ const { t } = useI18n()
             :description="t('dashboard.welcomeMessage')"
           />
         </UCard>
+        <template #fallback>
+          <USkeleton class="h-72 w-full rounded-xl" />
+        </template>
       </ClientOnly>
     </div>
   </NuxtLayout>

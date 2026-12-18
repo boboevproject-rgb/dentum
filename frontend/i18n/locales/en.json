@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "profile": "My profile",
+    "searchHint": "Type at least two characters",
+    "modulesError": "Could not load clinic modules",
+    "dentist": "Dentist schedule",
+    "assistant": "Assistant schedule",
+    "receptionist": "Reception",
+    "mine": "My visits",
+    "clinic": "Whole clinic",
+    "chart": "Chart",
+    "remaining": "Upcoming",
+    "waiting": "Waiting",
+    "complete": "Completed",
+    "noMatch": "No visits match these filters",
+    "visits": "Visits"
+  },
   "app": {
     "name": "Dentum",
     "tagline": "Dental clinic management",
@@ -53,7 +69,7 @@
     "pickerLabel": "Interface colors",
     "pickerTitle": "Choose a color theme",
     "themes": {
-      "clinical": "Clinical blue",
+      "clinical": "Clinical teal",
       "mint": "Mint",
       "lavender": "Lavender",
       "coral": "Coral"
@@ -166,6 +182,7 @@
     "linkError": "Error linking attachment"
   },
   "patients": {
+    "restore": "Restore patient",
     "title": "Patients",
     "create": "New patient",
     "edit": "Edit patient",
@@ -852,6 +869,30 @@
     "tooth": "Tooth"
   },
   "appointments": {
+    "schedule": {
+      "list": "List",
+      "slots": "Free slots",
+      "board": "Queue",
+      "mine": "My visits",
+      "all": "All visits",
+      "allDoctors": "All professionals",
+      "allRooms": "All rooms",
+      "clear": "Reset filters",
+      "search": "Search by patient name or phone",
+      "notFound": "No appointments match these filters",
+      "refresh": "Refresh schedule",
+      "selectRoom": "Choose a room",
+      "card": "Chart",
+      "details": "Appointment",
+      "timeError": "Choose a start and duration within the same day.",
+      "invalidPatient": "Could not open this patient. Check the chart or select the patient again.",
+      "conflictConfirm": "Save with this overlap?",
+      "end": "End time",
+      "unknown": "Unspecified",
+      "view": "View appointment",
+      "noPermission": "You do not have permission to book an appointment",
+      "checkFailed": "Availability could not be checked. Please retry."
+    },
     "assistant": "Assistant",
     "assistantUnassigned": "No assistant",
     "title": "Schedule",

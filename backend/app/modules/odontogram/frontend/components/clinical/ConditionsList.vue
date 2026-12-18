@@ -41,7 +41,7 @@ const groupedByTooth = computed(() => {
     .map(([toothNumber, treatments]) => ({ toothNumber, treatments }))
 })
 
-const generalConditions = computed<ToothTreatmentView[]>(() => [])
+const generalConditions = computed(() => props.conditions.filter(row => !row.teeth.length))
 
 function getTreatmentLabel(treatment: ToothTreatmentView): string {
   return getTreatmentDisplayName(treatment, locale.value, t)
@@ -52,15 +52,12 @@ function formatSurfaces(surfaces: string[] | undefined): string {
   return `(${surfaces.join(', ')})`
 }
 
-function formatDate(dateString: string | null | undefined): string {
-  if (!dateString) return ''
-  return new Intl.DateTimeFormat(locale.value, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: currentClinic.value?.timezone || undefined
-  }).format(new Date(dateString))
-}
+const dateFormatter = computed(() => new Intl.DateTimeFormat(locale.value, {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: currentClinic.value?.timezone || undefined
+}))
 
 function isHighlighted(toothNumber: number): boolean {
   return props.highlightedTeeth?.includes(toothNumber) ?? false
@@ -94,56 +91,63 @@ function isHighlighted(toothNumber: number): boolean {
       <li
         v-for="group in groupedByTooth"
         :key="group.toothNumber"
-        class="flex items-center gap-[var(--density-gap,0.75rem)] px-2 rounded-token-md transition-colors cursor-default min-h-[var(--density-row-height,44px)]"
+        class="flex items-start gap-2.5 rounded-lg px-1 transition-colors"
         :class="{
           'alert-surface-warning': isHighlighted(group.toothNumber),
           'hover:bg-surface-muted/60': !isHighlighted(group.toothNumber)
         }"
         @mouseenter="emit('tooth-hover', group.toothNumber)"
         @mouseleave="emit('tooth-hover', null)"
+        @focusin="emit('tooth-hover', group.toothNumber)"
+        @focusout="emit('tooth-hover', null)"
       >
         <span
-          class="inline-flex items-center justify-center min-w-[2.25rem] h-7 px-2 rounded-token-sm text-caption font-semibold tnum bg-surface-muted text-default"
+          class="mt-1.5 inline-flex h-7 w-9 shrink-0 items-center justify-center rounded-md bg-surface-muted text-sm font-semibold tabular-nums text-default"
         >
           {{ group.toothNumber }}
         </span>
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-body flex-1 min-w-0">
-          <template
-            v-for="(condition, idx) in group.treatments"
+        <div class="min-w-0 flex-1 divide-y divide-default">
+          <div
+            v-for="condition in group.treatments"
             :key="condition.id"
+            class="py-2"
           >
-            <span class="flex items-baseline gap-1">
-              <span>{{ getTreatmentLabel(condition) }}</span>
-              <time
-                v-if="condition.recorded_at"
-                :datetime="condition.recorded_at"
-                class="text-caption text-muted whitespace-nowrap"
-              >
-                {{ formatDate(condition.recorded_at) }}
-              </time>
+            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span class="text-sm font-medium leading-5 text-default [overflow-wrap:anywhere]">
+                {{ getTreatmentLabel(condition) }}
+              </span>
               <span
                 v-if="condition.surfaces?.length"
-                class="text-caption text-muted tnum"
+                class="text-caption font-medium text-muted whitespace-nowrap"
+                dir="ltr"
               >
                 {{ formatSurfaces(condition.surfaces) }}
               </span>
-              <!-- Per-treatment action slot (e.g. clinical_notes' note button). -->
-              <ModuleSlot
+            </div>
+            <div class="mt-0.5 flex flex-wrap items-center gap-x-2">
+              <time
+                v-if="condition.recorded_at"
+                :datetime="condition.recorded_at"
+                class="text-caption whitespace-nowrap tabular-nums text-muted"
+              >
+                {{ dateFormatter.format(new Date(condition.recorded_at)) }}
+              </time>
+              <div
                 v-if="condition.treatment_id"
-                name="odontogram.condition.actions"
-                :ctx="{
-                  treatmentId: condition.treatment_id,
-                  toothNumber: group.toothNumber,
-                  status: condition.status,
-                  patientId: patientId
-                }"
-              />
-            </span>
-            <span
-              v-if="idx < group.treatments.length - 1"
-              class="text-subtle"
-            >·</span>
-          </template>
+                class="ms-auto inline-flex items-center gap-1 empty:hidden [&_button]:min-h-8 [&_button]:min-w-8 [&_button]:justify-center"
+              >
+                <ModuleSlot
+                  name="odontogram.condition.actions"
+                  :ctx="{
+                    treatmentId: condition.treatment_id,
+                    toothNumber: group.toothNumber,
+                    status: condition.status,
+                    patientId: patientId
+                  }"
+                />
+              </div>
+            </div>
+          </div>
         </div>
       </li>
     </ul>
@@ -166,7 +170,7 @@ function isHighlighted(toothNumber: number): boolean {
           :key="condition.id"
           class="text-sm"
         >
-          {{ getTreatmentLabel(condition) }}
+          {{ getTreatmentDisplayName({ treatment_type: condition.clinical_type, catalog_item: condition.catalog_item }, locale, t) }}
         </li>
       </ul>
     </div>

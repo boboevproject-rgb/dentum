@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { PERMISSIONS } from '~~/app/config/permissions'
+import { clinicToday } from '~~/app/utils/wallClock'
 import type { Appointment } from '~~/app/types'
 import type { TransitionDescriptor } from '../../composables/useAppointmentStatus'
 
@@ -6,6 +8,7 @@ const props = defineProps<{
   appointment: Appointment
   /** Compact icon-only button (for calendar/daily cards). Default: icon button. */
   dense?: boolean
+  primary?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -15,7 +18,15 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const toast = useToast()
-const { transition } = useAppointments()
+const { transition, assignCabinet } = useAppointments()
+const { can } = usePermissions()
+const { currentClinic } = useClinicState()
+const canWrite = computed(() => can(PERMISSIONS.appointments.write))
+const cabinets = computed(() => (currentClinic.value?.cabinets || [])
+  .filter(c => c.is_active !== false)
+  .map(c => ({ label: c.name, value: c.id })))
+const selectedCabinetId = ref<string>()
+const needsCabinet = computed(() => pendingDescriptor.value?.to === 'in_treatment')
 const { nextTransitions, statusIcon } = useAppointmentStatus()
 
 const isBusy = ref(false)
@@ -33,56 +44,64 @@ const canCheckin = computed(
 const completionFollowup = useCompletionFollowup()
 
 const transitions = computed(() => nextTransitions(props.appointment.status))
-const hasActions = computed(() => transitions.value.length > 0)
+const primaryAction = computed(() => {
+  if (!props.primary || !canWrite.value) return
+  if (props.appointment.start_time.slice(0, 10) > clinicToday(currentClinic.value?.timezone)) {
+    return transitions.value.find(tr => tr.to === 'confirmed')
+  }
+  return transitions.value[0]
+})
+
+function choose(tr: TransitionDescriptor) {
+  if (isBusy.value || !canWrite.value) return
+  if (tr.destructive || (tr.to === 'in_treatment' && !props.appointment.cabinet_id)) {
+    pendingDescriptor.value = tr
+    selectedCabinetId.value = undefined
+    pendingNote.value = ''
+  } else {
+    void runTransition(tr)
+  }
+}
 
 function dropdownItems() {
   const items: Array<{
     label: string
     icon?: string
     color?: 'error'
-    kbd?: string[]
-    onSelect: (e?: Event) => void
+    onSelect: () => void
   }> = []
   if (canCheckin.value) {
     items.push({
       label: t('appointments.checkin.qr'),
       icon: 'i-lucide-qr-code',
-      // No preventDefault: transitions keep the menu open to chain
-      // statuses, but this opens a modal and the menu must close.
       onSelect: () => {
         showCheckinQr.value = true
       }
     })
   }
-  transitions.value.forEach((tr, idx) => {
+  transitions.value.forEach((tr) => {
     items.push({
       label: t(tr.labelKey),
       icon: tr.icon,
       color: tr.destructive ? ('error' as const) : undefined,
-      onSelect: (e?: Event) => {
-        e?.preventDefault?.()
-        if (tr.destructive) {
-          pendingDescriptor.value = tr
-          pendingNote.value = ''
-        } else {
-          void runTransition(tr)
-        }
-      },
-      kbd: idx === 0 ? ['enter'] : undefined
+      onSelect: () => choose(tr)
     })
   })
   return items
 }
 
 async function runTransition(tr: TransitionDescriptor, note?: string) {
-  if (isBusy.value) return
+  if (!canWrite.value || isBusy.value) return
   isBusy.value = true
   try {
-    await transition(props.appointment.id, tr.to, note?.trim() || undefined)
-    emit('transitioned', props.appointment, tr.to)
-    if (tr.to === 'completed') {
-      completionFollowup.trigger(props.appointment)
+    if (tr.to === 'in_treatment' && !props.appointment.cabinet_id) {
+      if (!selectedCabinetId.value) return
+      await assignCabinet(props.appointment.id, selectedCabinetId.value)
     }
+    const updated = await transition(props.appointment.id, tr.to, note?.trim() || undefined)
+    emit('transitioned', updated, tr.to)
+    if (tr.to === 'completed') completionFollowup.trigger(updated)
+    toast.add({ title: t(`appointments.status.${updated.status}`), color: 'success' })
   } catch (err) {
     toast.add({ title: t('appointments.transitionFailed'), color: 'error' })
     emit('failed', err)
@@ -114,16 +133,29 @@ const confirmMessage = computed(() => {
 </script>
 
 <template>
+  <UButton
+    v-if="primaryAction"
+    :data-testid="`agenda-${primaryAction.to}`"
+    :icon="primaryAction.icon"
+    :loading="isBusy"
+    class="min-h-10"
+    variant="soft"
+    @click.stop="choose(primaryAction)"
+  >
+    {{ t(primaryAction.labelKey) }}
+  </UButton>
   <UDropdownMenu
-    v-if="hasActions || canCheckin"
+    v-if="canWrite && transitions.length"
     :items="dropdownItems()"
     :ui="{ content: 'min-w-56' }"
   >
     <UButton
-      :icon="props.dense ? statusIcon(props.appointment.status) : 'i-lucide-chevrons-right'"
+      :icon="props.dense ? statusIcon(props.appointment.status) : 'i-lucide-ellipsis'"
+      :class="{ 'min-h-10 min-w-10 justify-center': primary }"
       :size="props.dense ? 'xs' : 'sm'"
       color="neutral"
       variant="ghost"
+      data-testid="agenda-actions"
       :aria-label="t('appointments.actionsMenu')"
       :loading="isBusy"
       :disabled="isBusy"
@@ -133,14 +165,25 @@ const confirmMessage = computed(() => {
 
   <UModal
     :open="!!pendingDescriptor"
-    :title="t('appointments.confirmTransitionTitle')"
+    :title="t(needsCabinet ? 'appointments.cabinetAssignment.assign' : 'appointments.confirmTransitionTitle')"
     @update:open="(v: boolean) => { if (!v) cancelPending() }"
   >
     <template #body>
       <div class="space-y-3 p-4">
-        <p class="text-sm text-default">
-          {{ confirmMessage }}
+        <p class="text-sm font-semibold">
+          {{ appointment.start_time.slice(11, 16) }} · {{ appointment.patient?.first_name }} {{ appointment.patient?.last_name }}
         </p>
+        <p class="text-sm text-default">
+          {{ needsCabinet ? t('appointments.cabinetAssignment.requiredForTreatment') : confirmMessage }}
+        </p>
+        <USelect
+          v-if="needsCabinet"
+          v-model="selectedCabinetId"
+          :aria-label="t('appointments.cabinet')"
+          :placeholder="t('appointments.schedule.selectRoom')"
+          :items="cabinets"
+          class="w-full"
+        />
         <UFormField :label="t('appointments.noteLabel')">
           <UTextarea
             v-model="pendingNote"
@@ -160,7 +203,8 @@ const confirmMessage = computed(() => {
           {{ t('actions.cancel') }}
         </UButton>
         <UButton
-          color="error"
+          :color="needsCabinet ? 'primary' : 'error'"
+          :disabled="needsCabinet && !selectedCabinetId"
           :loading="isBusy"
           @click="confirmPending"
         >

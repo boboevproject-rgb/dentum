@@ -24,12 +24,14 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const { t, locale } = useI18n()
+const { currentClinic } = useClinicState()
+const today = () => clinicNow(currentClinic.value?.timezone)
 
 const open = ref(false)
 /** Day picked inside the popover; committed on Apply. */
 const draft = ref(props.modelValue)
 /** First day of the month the grid shows. */
-const viewMonth = ref(monthStart(parseIso(props.modelValue) ?? new Date()))
+const viewMonth = ref(monthStart(parseIso(props.modelValue) ?? today()))
 
 function pad(n: number): string {
   return String(n).padStart(2, '0')
@@ -49,12 +51,13 @@ function monthStart(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), 1)
 }
 
-const todayIso = computed(() => toIso(new Date()))
+const todayIso = ref(toIso(today()))
 
 watch(open, (isOpen) => {
   if (!isOpen) return
+  todayIso.value = toIso(today())
   draft.value = props.modelValue
-  viewMonth.value = monthStart(parseIso(props.modelValue) ?? new Date())
+  viewMonth.value = monthStart(parseIso(props.modelValue) ?? today())
 })
 
 function formatDay(d: Date): string {
@@ -105,8 +108,10 @@ function shiftMonth(delta: number) {
 }
 
 function pickToday() {
+  const day = today()
+  todayIso.value = toIso(day)
   draft.value = todayIso.value
-  viewMonth.value = monthStart(new Date())
+  viewMonth.value = monthStart(day)
 }
 
 function apply() {

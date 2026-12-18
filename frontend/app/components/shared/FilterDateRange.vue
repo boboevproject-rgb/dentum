@@ -9,7 +9,9 @@
  *
  * v-model returns ``{ from: string | null, to: string | null }``.
  */
-import { toISODate } from '~/utils/wallClock'
+import { clinicNow, toISODate } from '~/utils/wallClock'
+
+const { currentClinic } = useClinicState()
 
 interface Range {
   from: string | null
@@ -59,7 +61,7 @@ watch(
 )
 
 function applyPreset(preset: 'today' | 'last7' | 'last30' | 'thisMonth' | 'thisQuarter' | 'thisYear') {
-  const now = new Date()
+  const now = clinicNow(currentClinic.value?.timezone)
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   let from = new Date(today)
   const to = new Date(today)

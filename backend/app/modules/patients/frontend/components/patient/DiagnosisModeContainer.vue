@@ -11,7 +11,7 @@
  * UI stays identical to the pre-slot world when no optional module is
  * installed. Preserves the uninstall promise.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useModuleSlots } from '~~/app/composables/useModuleSlots'
 
 const props = defineProps<{
@@ -41,8 +41,6 @@ const subtabs = computed(() =>
   })
 )
 
-const activeKey = ref<string>('odontogram')
-
 const tabItems = computed(() => {
   const items: Array<{ value: string, label: string }> = [
     { value: 'odontogram', label: t('clinical.diagnosis.odontogramTab') }
@@ -56,17 +54,16 @@ const tabItems = computed(() => {
   return items
 })
 
-onMounted(() => {
-  const param = route.query.diagnosisView
-  if (typeof param === 'string' && tabItems.value.some(i => i.value === param)) {
-    activeKey.value = param
+const activeKey = computed({
+  get: () => tabItems.value.find(item => item.value === route.query.diagnosisView)?.value ?? 'odontogram',
+  set(value: string) {
+    router.replace({
+      query: {
+        ...route.query, tab: 'clinical', clinicalMode: 'diagnosis',
+        diagnosisView: value === 'odontogram' ? undefined : value
+      }
+    })
   }
-})
-
-watch(activeKey, (value) => {
-  router.replace({
-    query: { ...route.query, diagnosisView: value === 'odontogram' ? undefined : value }
-  })
 })
 </script>
 
@@ -88,7 +85,9 @@ watch(activeKey, (value) => {
     <UTabs
       v-model="activeKey"
       :items="tabItems"
-      :ui="{ root: 'w-full' }"
+      variant="link"
+      :content="false"
+      :ui="{ list: 'max-w-full justify-start overflow-x-auto', trigger: 'shrink-0 min-h-11', indicator: 'pointer-events-none' }"
       class="diagnosis-subtabs"
     />
 

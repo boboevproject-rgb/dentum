@@ -78,7 +78,7 @@ function onPage(value: number) {
 
       <!-- Loading -->
       <div
-        v-if="loading"
+        v-else-if="loading"
         class="space-y-3"
       >
         <USkeleton
@@ -110,7 +110,7 @@ function onPage(value: number) {
 
       <!-- Footer: count + pagination -->
       <div
-        v-if="!loading && !empty"
+        v-if="!loading && !error && !empty"
         class="mt-3 flex flex-col gap-3 border-t border-subtle pt-3 text-caption text-subtle tnum sm:flex-row sm:items-center sm:justify-between"
       >
         <span>

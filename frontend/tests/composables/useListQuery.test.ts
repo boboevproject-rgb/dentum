@@ -98,3 +98,28 @@ describe('useListQuery array filters with a non-empty default', () => {
     expect(filters.value.q).toBe('')
   })
 })
+
+it('keeps both contact preferences and restores the requested page on navigation', async () => {
+  const list = await runInSetup(() => useListQuery({
+    defaults: { blocked: null as boolean | null, patient_id: null as string | null },
+    nullableBooleans: ['blocked'],
+    sortable: ['name'],
+    defaultSort: 'name:asc',
+    fetcher: async () => ({ data: [], total: 100 })
+  }))
+  const route = useRoute()
+  for (const value of [true, false, null]) {
+    list.setFilter('blocked', value)
+    await settle(() => expect(route.query.blocked).toBe(value === null ? undefined : value ? '1' : '0'))
+    expect(list.filters.value.blocked).toBe(value)
+  }
+  await useRouter().push({ query: { page: '3', blocked: '0', patient_id: '1', sort: 'name:desc' } })
+  await nextTick()
+  expect(list.page.value).toBe(3)
+  expect(list.filters.value).toEqual({ blocked: false, patient_id: '1' })
+  expect(list.sort.value).toBe('name:desc')
+  await useRouter().push({ query: { page: 'Infinity', sort: ['name:asc', 'name:desc'] } })
+  await nextTick()
+  expect(list.page.value).toBe(1)
+  expect(list.sort.value).toBe('name:asc')
+})

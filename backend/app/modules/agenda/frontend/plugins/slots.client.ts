@@ -3,20 +3,6 @@ import { registerSlot } from '~~/app/composables/useModuleSlots'
 import { PERMISSIONS } from '~~/app/config/permissions'
 
 export default defineNuxtPlugin(() => {
-  registerSlot('dashboard.hero', {
-    id: 'agenda.dashboard.todayAppointments',
-    component: defineAsyncComponent(() => import('../components/home/TodayAppointmentsTile.vue')),
-    order: 10,
-    permission: PERMISSIONS.appointments.read
-  })
-
-  registerSlot('dashboard.hero', {
-    id: 'agenda.dashboard.inClinicNow',
-    component: defineAsyncComponent(() => import('../components/home/InClinicNowTile.vue')),
-    order: 20,
-    permission: PERMISSIONS.appointments.read
-  })
-
   registerSlot('dashboard.timeline', {
     id: 'agenda.dashboard.todayTimeline',
     component: defineAsyncComponent(() => import('../components/home/TodayTimelineStrip.vue')),

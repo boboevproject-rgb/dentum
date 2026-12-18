@@ -30,6 +30,7 @@ interface ModeBadgeColors {
 
 const props = defineProps<{
   modelValue: AdministrationMode
+  available: AdministrationMode[]
   badges?: ModeBadges
   badgeColors?: ModeBadgeColors
 }>()
@@ -78,7 +79,7 @@ const options = computed(() => {
     badge: props.badges?.documents,
     badgeColor: props.badgeColors?.documents ?? 'neutral'
   })
-  return base
+  return base.filter(option => props.available.includes(option.value as AdministrationMode))
 })
 </script>
 

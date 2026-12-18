@@ -2,7 +2,7 @@
 /**
  * Settings command palette + visible search input.
  *
- * Visible input opens the modal palette. Cmd/Ctrl+K toggles the modal
+ * Visible input opens the modal palette. Cmd/Ctrl+Shift+K toggles the modal
  * from anywhere inside the settings layout. Index is built from
  * :composable:`useSettingsRegistry` and updated reactively as modules
  * register pages.
@@ -39,7 +39,8 @@ function go(entry: SearchEntry) {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyK') {
+    if (!isOpen.value && document.querySelector('[role="dialog"][data-state="open"]')) return
     e.preventDefault()
     if (isOpen.value) close()
     else open()
@@ -94,7 +95,7 @@ function categoryLabel(catId: string): string {
         {{ t('settings.search.placeholder') }}
       </span>
       <kbd class="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-(--color-surface-muted) text-[10px] text-subtle ring-1 ring-[var(--color-border-subtle)]">
-        <span>⌘</span>K
+        <span>⌘ / Ctrl</span>⇧K
       </kbd>
     </button>
 

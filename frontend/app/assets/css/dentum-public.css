@@ -1,0 +1,51 @@
+.dentum-public {
+  --paper: #fff;
+  --wash: #f4f9f9;
+  --ink: #102f3c;
+  --sub: #49636e;
+  --line: #d7e4e7;
+  --accent: #007770;
+  --solid: #007a73;
+  --tint: #dff6f2;
+  --sky: #d8f5f2;
+  width: 100%;
+  min-height: 100svh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'Inter Variable', Inter, sans-serif;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+.dark .dentum-public {
+  --paper: #0d1e26;
+  --wash: #112832;
+  --ink: #f3fafa;
+  --sub: #adc8d0;
+  --line: #2c4954;
+  --accent: #63e4d6;
+  --tint: #144741;
+  --sky: #124450;
+  --model-accent: #83f7e1;
+}
+.dentum-public .public-width { width: min(89%, 1232px); margin-inline: auto; }
+.dentum-public :is(a, button, summary) { cursor: pointer; transition: background .18s, color .18s, border-color .18s; }
+.dentum-public :is(a, button, summary):hover { color: var(--accent); }
+.dentum-public :is(a, button, input, summary):focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.dentum-public .public-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-height: 52px;
+  padding: .75rem 1.5rem;
+  border-radius: 13px;
+  background: var(--solid);
+  color: white;
+  font-weight: 620;
+  box-shadow: 0 6px 14px -7px #00695e72;
+}
+.dentum-public .public-primary:hover { background: #005f5a; color: white; }
+.dentum-public .public-primary:disabled { cursor: wait; opacity: .8; }
+@media (prefers-reduced-motion: reduce) {
+  .dentum-public :is(a, button, summary) { transition: none; }
+}

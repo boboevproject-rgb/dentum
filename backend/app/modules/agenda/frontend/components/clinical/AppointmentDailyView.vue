@@ -4,6 +4,12 @@ import type { BlockedSegment } from '../../composables/useBlockedSegments'
 import { calculateOverlapGroups } from '../../composables/calculateOverlapGroups'
 import { formatLocalDate } from '../../utils/date'
 
+import { PERMISSIONS } from '~~/app/config/permissions'
+import { includeVisits, timeAfter } from '../../utils/scheduling'
+
+const { can } = usePermissions()
+const { isTerminal } = useAppointmentStatus()
+const canWrite = computed(() => can(PERMISSIONS.appointments.write))
 const notesIndicator = useAppointmentNotesIndicator()
 
 interface ProfessionalWithColor extends Professional {
@@ -22,22 +28,18 @@ const emit = defineEmits<{
   'slot-click': [professionalId: string, time: string]
   'slot-drag-create': [professionalId: string, startTime: string, endTime: string]
   'appointment-click': [appointment: Appointment]
-  'date-change': [date: Date]
   'appointment-move': [appointmentId: string, newProfessionalId: string, newStartTime: string, newEndTime: string]
   'appointment-resize': [appointmentId: string, newEndTime: string]
   'highlight-cleared': []
 }>()
 
-// Clear highlight after animation completes (5 seconds)
-watch(() => props.highlightedAppointmentId, (newId) => {
-  if (newId) {
-    setTimeout(() => {
-      emit('highlight-cleared')
-    }, 5000)
-  }
+watch(() => props.highlightedAppointmentId, (id, _, onCleanup) => {
+  if (!id) return
+  const timeout = setTimeout(() => emit('highlight-cleared'), 5000)
+  onCleanup(() => clearTimeout(timeout))
 }, { immediate: true })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 // Time slots configuration. Narrowed to actual clinic hours via
 // schedules module; 8–21 fallback when that module is uninstalled.
@@ -54,21 +56,30 @@ const { compute: computeBlockedSegments } = useBlockedSegments({
 })
 
 const blockedSegments = ref<BlockedSegment[]>([])
+const visitRange = computed(() => {
+  const { startHour, endHour } = includeVisits({ startHour: 24, endHour: 0 }, props.appointments)
+  return `${startHour}-${endHour}`
+})
+let boundsVersion = 0
 
 async function refreshAvailability() {
+  const version = ++boundsVersion
   const bounds = await computeCalendarBounds({ start: props.currentDate, end: props.currentDate })
-  startHour.value = bounds.startHour
-  endHour.value = bounds.endHour
+  if (version !== boundsVersion) return
+  const visible = includeVisits(bounds, props.appointments)
+  startHour.value = visible.startHour
+  endHour.value = visible.endHour
 
-  blockedSegments.value = await computeBlockedSegments({
+  const next = await computeBlockedSegments({
     start: props.currentDate,
     end: props.currentDate,
     professionals: props.professionals
   })
+  if (version === boundsVersion) blockedSegments.value = next
 }
 
 watch(
-  () => [props.currentDate, props.professionals.map(p => p.id).join(',')],
+  [() => props.currentDate, () => props.professionals.map(p => p.id).join(','), visitRange],
   () => { void refreshAvailability() },
   { immediate: true }
 )
@@ -122,49 +133,16 @@ const timeSlots = computed(() => {
   return slots
 })
 
-// Format date for header
-const formattedDate = computed(() => {
-  return props.currentDate.toLocaleDateString(locale.value, {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  })
-})
-
-// Check if current date is today
-const isToday = computed(() => {
-  const today = new Date()
-  return props.currentDate.toDateString() === today.toDateString()
-})
-
-// Navigate days
-function prevDay() {
-  const newDate = new Date(props.currentDate)
-  newDate.setDate(newDate.getDate() - 1)
-  emit('date-change', newDate)
-}
-
-function nextDay() {
-  const newDate = new Date(props.currentDate)
-  newDate.setDate(newDate.getDate() + 1)
-  emit('date-change', newDate)
-}
-
-function goToToday() {
-  emit('date-change', new Date())
-}
-
 // Calculate slot index from time string
 function getSlotIndex(timeStr: string): number {
   const parts = timeStr.split(':').map(Number)
   const hours = parts[0] ?? 0
   const minutes = parts[1] ?? 0
-  return (hours - startHour.value) * SLOTS_PER_HOUR + Math.floor(minutes / SLOT_MINUTES)
+  return (hours - startHour.value) * SLOTS_PER_HOUR + minutes / SLOT_MINUTES
 }
 
 function slotIndexToTime(slotIndex: number): string {
-  const totalMinutes = startHour.value * 60 + slotIndex * SLOT_MINUTES
+  const totalMinutes = Math.round(startHour.value * 60 + slotIndex * SLOT_MINUTES)
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
   return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`
@@ -183,7 +161,7 @@ function getAppointmentStyle(appointment: Appointment): Record<string, string> {
   }
 
   const startTime = appointment.start_time.split('T')[1]?.substring(0, 5) ?? '08:00'
-  const endTime = appointment.end_time.split('T')[1]?.substring(0, 5) ?? '08:15'
+  const endTime = appointment.end_time.slice(0, 10) > appointment.start_time.slice(0, 10) ? '24:00' : appointment.end_time.slice(11, 16)
 
   const startSlot = getSlotIndex(startTime)
   const endSlot = getSlotIndex(endTime)
@@ -246,7 +224,7 @@ function getStatusIcon(status: Appointment['status']): string {
 
 // Handle drag-to-create on empty slot
 function startCreateDrag(professionalId: string, timeSlot: string, profIndex: number, event: MouseEvent) {
-  if (dragState.value) return
+  if (dragState.value || !canWrite.value || event.button !== 0) return
   event.preventDefault()
 
   const startSlot = getSlotIndex(timeSlot)
@@ -271,11 +249,12 @@ function handleAppointmentClick(appointment: Appointment, event: Event) {
 
 // Drag handlers
 function startDrag(appointment: Appointment, event: MouseEvent, type: 'move' | 'resize') {
+  if (!canWrite.value || event.button !== 0 || isTerminal(appointment.status)) return
   event.preventDefault()
   event.stopPropagation()
 
   const startTime = appointment.start_time.split('T')[1]?.substring(0, 5) ?? '08:00'
-  const endTime = appointment.end_time.split('T')[1]?.substring(0, 5) ?? '08:15'
+  const endTime = appointment.end_time.slice(0, 10) > appointment.start_time.slice(0, 10) ? '24:00' : appointment.end_time.slice(11, 16)
   const startSlot = getSlotIndex(startTime)
   const endSlot = getSlotIndex(endTime)
   const professionalIndex = props.professionals.findIndex(p => p.id === appointment.professional_id)
@@ -321,7 +300,8 @@ function handleDragMove(event: MouseEvent) {
   if (dragState.value.type === 'resize') {
     const newHeight = Math.max(getSlotHeight(), dragState.value.originalHeight + deltaY)
     const slots = Math.round(newHeight / getSlotHeight())
-    dragState.value.currentHeight = slots * getSlotHeight()
+    const maxHeight = (endHour.value - startHour.value) * SLOTS_PER_HOUR * getSlotHeight() - dragState.value.originalTop
+    dragState.value.currentHeight = Math.min(maxHeight, slots * getSlotHeight())
   } else if (dragState.value.type === 'move') {
     const newTop = Math.max(0, dragState.value.originalTop + deltaY)
     const slots = Math.round(newTop / getSlotHeight())
@@ -330,8 +310,8 @@ function handleDragMove(event: MouseEvent) {
 
     // Calculate professional change
     if (calendarRef.value && props.professionals.length > 1) {
-      const calendarWidth = calendarRef.value.offsetWidth
-      const columnWidth = calendarWidth / (props.professionals.length + 1) // +1 for time column
+      const calendarWidth = calendarRef.value.scrollWidth
+      const columnWidth = (calendarWidth - 80) / props.professionals.length
       const profDelta = Math.round(deltaX / columnWidth)
       const newProfIndex = Math.max(0, Math.min(props.professionals.length - 1, dragState.value.originalProfessionalIndex + profDelta))
       dragState.value.currentProfessionalIndex = newProfIndex
@@ -361,6 +341,10 @@ function handleDragEnd() {
       wasDragging.value = false
     }, 100)
   }
+  if (!hasMoved.value) {
+    dragState.value = null
+    return
+  }
   hasMoved.value = false
 
   if (!dragState.value || !dragState.value.appointmentId) {
@@ -386,11 +370,10 @@ function handleDragEnd() {
     }
   } else if (dragState.value.type === 'move') {
     const newStartSlot = Math.round(dragState.value.currentTop / getSlotHeight())
-    const durationSlots = Math.round(dragState.value.currentHeight / getSlotHeight())
-    const newEndSlot = newStartSlot + durationSlots
+    const duration = Math.round((Date.parse(appointment.end_time) - Date.parse(appointment.start_time)) / 60000)
 
     const newStartTime = slotIndexToTime(newStartSlot)
-    const newEndTime = slotIndexToTime(newEndSlot)
+    const newEndTime = timeAfter(newStartTime, duration)
     const newProfessional = props.professionals[dragState.value.currentProfessionalIndex]
 
     const oldStartTime = appointment.start_time.split('T')[1]?.substring(0, 5) ?? ''
@@ -482,40 +465,6 @@ const appointmentsByProfIndex = computed(() => {
 
 <template>
   <div class="flex flex-col h-full">
-    <!-- Header -->
-    <div class="flex items-center justify-between mb-4 flex-shrink-0">
-      <div class="flex items-center gap-2">
-        <UButton
-          variant="outline"
-          color="neutral"
-          icon="i-lucide-chevron-left"
-          :aria-label="t('common.previous')"
-          @click="prevDay"
-        />
-        <UButton
-          variant="outline"
-          color="neutral"
-          @click="goToToday"
-        >
-          {{ t('appointments.today') }}
-        </UButton>
-        <UButton
-          variant="outline"
-          color="neutral"
-          icon="i-lucide-chevron-right"
-          :aria-label="t('common.next')"
-          @click="nextDay"
-        />
-      </div>
-
-      <h2
-        class="text-h2 capitalize"
-        :class="isToday ? 'text-[var(--color-primary-soft-text)]' : 'text-default'"
-      >
-        {{ formattedDate }}
-      </h2>
-    </div>
-
     <!-- Loading -->
     <div
       v-if="isLoading"
@@ -647,14 +596,19 @@ const appointmentsByProfIndex = computed(() => {
                   class="group absolute rounded overflow-hidden pointer-events-auto select-none shadow-sm border-s-4"
                   :class="[
                     getStatusClass(appointment.status),
-                    dragState?.appointmentId === appointment.id ? 'cursor-grabbing ring-2 ring-primary-500' : 'cursor-grab hover:ring-2 hover:ring-primary-500',
-                    highlightedAppointmentId === appointment.id ? 'ring-4 ring-warning-500 animate-pulse z-50' : ''
+                    dragState?.appointmentId === appointment.id ? 'cursor-grabbing ring-2 ring-primary-500' : canWrite && !isTerminal(appointment.status) ? 'cursor-grab hover:ring-2 hover:ring-primary-500' : 'cursor-pointer',
+                    highlightedAppointmentId === appointment.id ? 'ring-4 ring-warning-500 motion-safe:animate-pulse z-50' : ''
                   ]"
                   :style="{
                     ...getAppointmentStyle(appointment),
                     ...getOverlapStyle(appointment),
                     ...getProfessionalFill(prof.color)
                   }"
+                  tabindex="0"
+                  role="button"
+                  :aria-label="[appointment.start_time.slice(11, 16), appointment.patient?.last_name, appointment.patient?.first_name, t('appointments.status.' + appointment.status)].join(' ')"
+                  @keydown.enter.self.prevent="handleAppointmentClick(appointment, $event)"
+                  @keydown.space.self.prevent="handleAppointmentClick(appointment, $event)"
                   @click="handleAppointmentClick(appointment, $event)"
                   @mousedown="startDrag(appointment, $event, 'move')"
                 >
@@ -662,7 +616,7 @@ const appointmentsByProfIndex = computed(() => {
                   <div class="px-1.5 h-full flex flex-col py-0.5 relative">
                     <!-- Quick-action dropdown (shown on hover) -->
                     <div
-                      class="absolute top-0.5 end-0.5 opacity-0 group-hover:opacity-100 transition-opacity z-20"
+                      class="absolute top-0.5 end-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 transition-opacity z-20"
                       @click.stop
                       @mousedown.stop
                     >
@@ -678,7 +632,7 @@ const appointmentsByProfIndex = computed(() => {
                         class="w-3 h-3 flex-shrink-0"
                       />
                       <span class="text-xs font-medium truncate">
-                        {{ appointment.patient ? `${appointment.patient.first_name} ${appointment.patient.last_name}` : 'Sin paciente' }}
+                        {{ appointment.patient ? `${appointment.patient.first_name} ${appointment.patient.last_name}` : t('appointments.noPatient') }}
                       </span>
                       <UIcon
                         v-if="notesIndicator.has(appointment.id)"
@@ -697,6 +651,7 @@ const appointmentsByProfIndex = computed(() => {
 
                   <!-- Resize handle -->
                   <div
+                    v-if="canWrite && !isTerminal(appointment.status)"
                     class="absolute bottom-0 start-0 end-0 h-2 cursor-ns-resize hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
                     @mousedown.stop="startDrag(appointment, $event, 'resize')"
                   >

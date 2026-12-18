@@ -1,6 +1,30 @@
 import type { ApiResponse, PatientAlert } from '~~/app/types'
 import type { UiColor } from '~~/app/config/severity'
 
+// Get icon for alert type
+export function patientAlertIcon(type: PatientAlert['type']): string {
+  const icons: Record<PatientAlert['type'], string> = {
+    allergy: 'i-lucide-alert-triangle',
+    pregnancy: 'i-lucide-baby',
+    lactating: 'i-lucide-heart',
+    anticoagulant: 'i-lucide-droplet',
+    anesthesia_reaction: 'i-lucide-syringe',
+    systemic_disease: 'i-lucide-activity'
+  }
+  return icons[type] || 'i-lucide-alert-circle'
+}
+
+// Get color for severity
+export function patientAlertColor(severity: PatientAlert['severity']): UiColor {
+  const colors: Record<PatientAlert['severity'], UiColor> = {
+    critical: 'error',
+    high: 'warning',
+    medium: 'info',
+    low: 'neutral'
+  }
+  return colors[severity]
+}
+
 export function usePatientAlerts(patientId: Ref<string | undefined>) {
   const api = useApi()
 
@@ -57,30 +81,6 @@ export function usePatientAlerts(patientId: Ref<string | undefined>) {
     }
   }
 
-  // Get icon for alert type
-  function getAlertIcon(type: PatientAlert['type']): string {
-    const icons: Record<PatientAlert['type'], string> = {
-      allergy: 'i-lucide-alert-triangle',
-      pregnancy: 'i-lucide-baby',
-      lactating: 'i-lucide-heart',
-      anticoagulant: 'i-lucide-droplet',
-      anesthesia_reaction: 'i-lucide-syringe',
-      systemic_disease: 'i-lucide-activity'
-    }
-    return icons[type] || 'i-lucide-alert-circle'
-  }
-
-  // Get color for severity
-  function getSeverityColor(severity: PatientAlert['severity']): UiColor {
-    const colors: Record<PatientAlert['severity'], UiColor> = {
-      critical: 'error',
-      high: 'warning',
-      medium: 'info',
-      low: 'neutral'
-    }
-    return colors[severity]
-  }
-
   // Watch patientId and fetch when it changes
   watch(patientId, (newId) => {
     if (newId) {
@@ -111,7 +111,7 @@ export function usePatientAlerts(patientId: Ref<string | undefined>) {
     hasAnesthesiaReaction,
     // Methods
     fetchAlerts,
-    getAlertIcon,
-    getSeverityColor
+    getAlertIcon: patientAlertIcon,
+    getSeverityColor: patientAlertColor
   }
 }

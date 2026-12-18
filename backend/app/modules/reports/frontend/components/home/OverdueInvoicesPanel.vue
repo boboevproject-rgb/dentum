@@ -15,6 +15,7 @@ onActivated(() => {
 
 const topFive = computed(() => overdue.value.slice(0, 5))
 
+const balance = computed(() => overdue.value.reduce((sum, inv) => sum + Number(inv.balance_due ?? 0), 0))
 const { format: formatMoney } = useCurrency()
 </script>
 
@@ -25,11 +26,17 @@ const { format: formatMoney } = useCurrency()
     :title="t('dashboard.overdue.title')"
   >
     <template
+      v-if="!pending && overdue.length"
+      #subtitle
+    >
+      {{ formatMoney(balance) }}
+    </template>
+    <template
       v-if="!pending && overdue.length > 0"
       #actions
     >
       <UButton
-        to="/invoices?filter=overdue"
+        to="/invoices?overdue=1"
         variant="ghost"
         color="neutral"
         size="xs"
@@ -64,26 +71,19 @@ const { format: formatMoney } = useCurrency()
         v-for="inv in topFive"
         :key="inv.id"
       >
-        <ListRow :to="`/invoices/${inv.id}`">
-          <template #leading>
-            <span class="text-caption tnum text-subtle w-24 truncate">
-              {{ inv.invoice_number }}
-            </span>
-          </template>
-          <template #title>
-            {{ inv.patient_name }}
-          </template>
-          <template #subtitle>
-            <span class="text-danger-accent">
-              {{ t('dashboard.overdue.daysOverdue', { n: inv.days_overdue }) }}
-            </span>
-          </template>
-          <template #meta>
-            <span class="text-ui tnum text-default font-semibold">
-              {{ formatMoney(inv.balance_due) }}
-            </span>
-          </template>
-        </ListRow>
+        <NuxtLink
+          :to="`/invoices/${inv.id}`"
+          class="block rounded-lg py-3 hover:bg-surface-muted"
+        >
+          <span class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-ui">
+            <span class="min-w-0 break-words">{{ inv.patient_name }}</span>
+            <span class="tnum font-semibold">{{ formatMoney(inv.balance_due) }}</span>
+          </span>
+          <span class="mt-1 flex flex-wrap justify-between gap-x-2 text-caption text-subtle">
+            <span class="tnum">{{ inv.invoice_number }}</span>
+            <span class="text-danger-accent">{{ t('dashboard.overdue.daysOverdue', { n: inv.days_overdue }) }}</span>
+          </span>
+        </NuxtLink>
       </li>
     </ul>
   </SectionCard>

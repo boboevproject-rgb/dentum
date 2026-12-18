@@ -9,6 +9,7 @@
  * - Two-column layout on larger screens
  */
 
+import { PERMISSIONS } from '~~/app/config/permissions'
 import type { PlannedTreatmentItem, TreatmentPlanDetail } from '~~/app/types'
 
 import ConfirmPlanModal from './modals/ConfirmPlanModal.vue'
@@ -36,6 +37,9 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 const toast = useToast()
+const { can } = usePermissions()
+const canReadChart = computed(() => can(PERMISSIONS.odontogram.read) && can(PERMISSIONS.odontogram.treatmentsRead))
+const canEditChart = computed(() => canReadChart.value && can(PERMISSIONS.odontogram.treatmentsWrite))
 
 const {
   completeItem,
@@ -44,7 +48,6 @@ const {
   removeItem,
   reorderItems,
   changeItemDoctor,
-  fetchPlan,
   updatePlan,
   deletePlan,
   loading,
@@ -79,7 +82,6 @@ const planSummary = computed(() => {
 })
 
 async function refreshPlan() {
-  await fetchPlan(props.plan.id)
   emit('updated')
   await nextTick()
 }
@@ -165,8 +167,10 @@ const isLocked = computed(() => {
 })
 
 const isPaid = computed(() => props.plan.is_paid === true)
-const effectiveReadonly = computed(() => props.readonly || isLocked.value || isPaid.value)
-const canEditPlan = computed(() => !props.readonly && !isPaid.value && !isLocked.value && !['closed', 'completed'].includes(props.plan.status))
+const effectiveReadonly = computed(() =>
+  props.readonly || isLocked.value || isPaid.value || ['closed', 'completed', 'archived'].includes(props.plan.status)
+)
+const canEditPlan = computed(() => !effectiveReadonly.value)
 
 function beginEditPlan() {
   editedTitle.value = props.plan.title || ''
@@ -288,7 +292,7 @@ const canGenerateBudget = computed(() => {
   const budgetStatus = props.plan.budget?.status
   const noActiveBudget = !props.plan.budget_id
     || ['cancelled', 'rejected', 'expired'].includes(budgetStatus ?? '')
-  return validStatus && noActiveBudget
+  return validStatus && noActiveBudget && props.plan.items.length > 0 && can(PERMISSIONS.budget.write)
 })
 
 const isDraft = computed(() => props.plan.status === 'draft')
@@ -308,8 +312,10 @@ async function handleCompleteItem(
   // Clinical-note capture moved to the clinical_notes module — orchestrate
   // both calls from the client so neither module imports the other.
   const item = props.plan.items.find(i => i.id === itemId)
-  await completeItem(props.plan.id, itemId, {})
-  if (payload.noteBody && item?.treatment_id) {
+  if (!item || loading.value || props.readonly || props.plan.status !== 'active') return
+  const completed = await completeItem(props.plan.id, itemId, {})
+  if (!completed) return
+  if (payload.noteBody && item?.treatment_id && can(PERMISSIONS.clinicalNotes.write)) {
     await createTreatmentNote(item.treatment_id, payload.noteBody)
   }
   await odontogramRef.value?.refetchTreatments()
@@ -348,10 +354,10 @@ function handleRemoveItem(itemId: string) {
 }
 
 async function confirmRemoveItem() {
-  if (!itemToRemove.value) return
+  if (!itemToRemove.value || removingItem.value || props.readonly) return
   removingItem.value = true
   try {
-    await removeItem(props.plan.id, itemToRemove.value.id)
+    if (!await removeItem(props.plan.id, itemToRemove.value.id)) return
     await odontogramRef.value?.refetchTreatments()
     emit('updated')
   } finally {
@@ -372,7 +378,8 @@ async function handleItemDoctorChange(itemId: string, professionalId: string | n
 }
 
 async function handleSessionComplete(itemId: string, sessionId: string) {
-  await completeSession(props.plan.id, itemId, sessionId, {})
+  if (loading.value || props.readonly || props.plan.status !== 'active') return
+  if (!await completeSession(props.plan.id, itemId, sessionId, {})) return
   await odontogramRef.value?.refetchTreatments()
   emit('updated')
 }
@@ -427,13 +434,18 @@ function handleGenerateBudget() {
         {{ t(`treatmentPlans.status.${plan.status}`, plan.status) }}
       </span>
 
-      <!-- Action buttons: ghost/disabled for draft, live for active/completed. -->
-      <div
-        v-if="!readonly"
-        class="plan-header-actions"
-      >
+      <div class="plan-header-actions">
         <UButton
-          v-if="canGenerateBudget"
+          v-if="plan.budget_id && can(PERMISSIONS.budget.read)"
+          :to="{ path: '/budgets/' + plan.budget_id, query: { from: 'patient', patientId } }"
+          variant="soft"
+          size="sm"
+          icon="i-lucide-receipt-text"
+        >
+          {{ t('clinical.plans.locked.viewBudget') }} {{ plan.budget?.budget_number }}
+        </UButton>
+        <UButton
+          v-if="!readonly && canGenerateBudget"
           variant="soft"
           size="sm"
           icon="i-lucide-file-plus"
@@ -443,7 +455,7 @@ function handleGenerateBudget() {
           {{ t('clinical.plans.generateBudget') }}
         </UButton>
         <UButton
-          v-else-if="isDraft"
+          v-else-if="!readonly && isDraft && can(PERMISSIONS.budget.write)"
           variant="soft"
           size="sm"
           icon="i-lucide-file-plus"
@@ -454,12 +466,8 @@ function handleGenerateBudget() {
           {{ t('clinical.plans.generateBudget') }}
         </UButton>
 
-        <!-- While pending, the confirm step just created a draft quote —
-             surface it here instead of leaving it only under
-             Administración → Presupuestos (#207). Once the quote is
-             sent, isLocked's banner takes over the link. -->
         <UButton
-          v-if="plan.status === 'closed'"
+          v-if="!readonly && plan.status === 'closed' && can(PERMISSIONS.treatmentPlans.reactivate)"
           variant="solid"
           color="primary"
           size="sm"
@@ -490,20 +498,15 @@ function handleGenerateBudget() {
       </div>
     </div>
 
-    <!-- Two-column layout.
-         Tailwind's ``lg:`` (1024px) used to drive this layout but
-         many laptops + browsers with DevTools or side panels open
-         report a viewport below 1024px, collapsing the grid to a
-         single column — odontogram filled full width and the
-         treatment list + clinical notes slid below it. The custom
-         ``min-[960px]:`` breakpoint covers most desktops/laptops
-         (13″ MacBook = 1280px, even with the dock taking 64px the
-         viewport is ≥1216px; a 1280px window with a 320px DevTools
-         pane still has 960px left) while keeping the stacked
-         layout for genuine tablet widths. -->
-    <div class="grid grid-cols-1 min-[960px]:grid-cols-5 gap-4">
+    <div
+      class="grid grid-cols-1 gap-4"
+      :class="{ 'xl:grid-cols-5': canReadChart }"
+    >
       <!-- Left column: Odontogram (wider) -->
-      <UCard class="min-[960px]:col-span-3 self-start">
+      <UCard
+        v-if="canReadChart"
+        class="min-w-0 self-start xl:col-span-3"
+      >
         <template #header>
           <div class="flex items-center gap-2">
             <UIcon
@@ -517,7 +520,7 @@ function handleGenerateBudget() {
         <OdontogramChart
           ref="odontogramRef"
           :patient-id="patientId"
-          :mode="effectiveReadonly ? 'view-only' : 'planning'"
+          :mode="effectiveReadonly || !canEditChart || !canEditPlan ? 'view-only' : 'planning'"
           :plan-id="plan.id"
           :plan-title="plan.title || plan.plan_number"
           :highlighted-teeth-prop="highlightedTeeth"
@@ -529,7 +532,10 @@ function handleGenerateBudget() {
       </UCard>
 
       <!-- Right column: Treatment list + clinical notes, stacked and auto-height. -->
-      <div class="min-[960px]:col-span-2 flex flex-col gap-4 self-start">
+      <div
+        class="flex min-w-0 flex-col gap-4 self-start"
+        :class="{ 'xl:col-span-2': canReadChart }"
+      >
         <UCard
           class="plan-list-card"
           :class="{ 'plan-list-pulse': listPulse }"
@@ -550,7 +556,7 @@ function handleGenerateBudget() {
             :items="plan.items"
             :highlighted-items="highlightedItems"
             :readonly="effectiveReadonly"
-            :allow-complete="(isLocked || isPaid) && !readonly"
+            :allow-complete="(isLocked || isPaid) && !readonly && plan.status === 'active'"
             :doctor-readonly="isPaid"
             :plan-status="plan.status"
             :plan-professional-id="plan.assigned_professional_id ?? null"
@@ -565,7 +571,7 @@ function handleGenerateBudget() {
 
           <!-- Sticky confirm-plan CTA: only in draft, adapts to whether items exist. -->
           <template
-            v-if="!readonly && isDraft"
+            v-if="!readonly && isDraft && can(PERMISSIONS.treatmentPlans.confirm)"
             #footer
           >
             <div class="confirm-cta">
@@ -603,7 +609,7 @@ function handleGenerateBudget() {
           </template>
         </UCard>
 
-        <UCard>
+        <UCard v-if="can(PERMISSIONS.clinicalNotes.read)">
           <template #header>
             <div class="flex items-center gap-2">
               <UIcon
@@ -618,7 +624,7 @@ function handleGenerateBudget() {
             :plan-id="plan.id"
             :patient-id="plan.patient_id"
             :items="plan.items"
-            :readonly="readonly"
+            :readonly="readonly || !can(PERMISSIONS.clinicalNotes.write)"
             @item-hover="hoveredItemId = $event"
           />
         </UCard>
@@ -627,9 +633,10 @@ function handleGenerateBudget() {
           class="grid gap-2 sm:grid-cols-2"
         >
           <UButton
+            v-if="can(PERMISSIONS.appointments.write)"
             size="lg"
             block
-            class="sm:col-span-2 min-h-14"
+            class="sm:col-span-2 min-h-12"
             icon="i-lucide-calendar-plus"
             :disabled="plan.status !== 'active'"
             @click="emit('schedule')"
@@ -637,22 +644,22 @@ function handleGenerateBudget() {
             {{ t('treatmentPlans.scheduleAppointment') }}
           </UButton>
           <UButton
+            v-if="canEditPlan"
             size="lg"
             block
             variant="outline"
             icon="i-lucide-pencil"
-            :disabled="!canEditPlan"
             @click="beginEditPlan"
           >
             {{ t('common.edit') }}
           </UButton>
           <UButton
+            v-if="canEditPlan"
             size="lg"
             block
             variant="outline"
             color="error"
             icon="i-lucide-trash-2"
-            :disabled="!canEditPlan"
             @click="showDeletePlanModal = true"
           >
             {{ t('common.delete') }}

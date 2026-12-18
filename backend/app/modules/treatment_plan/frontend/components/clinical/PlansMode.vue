@@ -1,170 +1,85 @@
 <script setup lang="ts">
-/**
- * PlansMode - Manage treatment plans for a patient
- *
- * Features:
- * - List view of all plans (grouped by status)
- * - Detail view of single plan with odontogram
- * - Create new plan modal
- * - Transitions from diagnosis mode (initialPlanId)
- */
-
 import type { TreatmentPlan, TreatmentPlanDetail } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 const props = defineProps<{
   patientId: string
   initialPlanId?: string | null
   readonly?: boolean
 }>()
-
 const emit = defineEmits<{
-  'plan-activated': [plan: TreatmentPlan]
-  'budget-generated': [planId: string]
-  'view-change': [view: 'list' | 'detail']
+  'select-plan': [planId?: string]
+  'budget-generated': [budgetId: string]
 }>()
 
 const router = useRouter()
-
-// ============================================================================
-// Composables
-// ============================================================================
-
-const {
-  plans,
-  total,
-  loading,
-  fetchPlans,
-  fetchPlan,
-  updatePlanStatus,
-  generateBudget
-} = useTreatmentPlans()
-
-// ============================================================================
-// State
-// ============================================================================
-
-// Current view: 'list' or 'detail'
-const view = ref<'list' | 'detail'>('list')
+const { t } = useI18n()
+const { can } = usePermissions()
+const { plans, total, loading, fetchPlans, fetchPlan, generateBudget } = useTreatmentPlans()
 const selectedPlan = ref<TreatmentPlanDetail | null>(null)
 const showCreateModal = ref(false)
-
-// Pagination
 const currentPage = ref(1)
 const pageSize = 20
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
+const error = ref(false)
+let request = 0
 
-async function loadPatientPlans() {
-  await fetchPlans({
-    patient_id: props.patientId,
-    page: currentPage.value,
-    page_size: pageSize
-  })
-}
+async function loadView() {
+  const revision = ++request
+  const id = props.initialPlanId
+  error.value = false
 
-watch(currentPage, loadPatientPlans)
-
-// Emit view changes to parent
-watch(view, (newView) => {
-  emit('view-change', newView)
-}, { immediate: true })
-
-// ============================================================================
-// Methods
-// ============================================================================
-
-async function openPlanDetail(planId: string) {
-  const plan = await fetchPlan(planId)
-  if (plan) {
-    selectedPlan.value = plan
-    view.value = 'detail'
+  if (!id) {
+    selectedPlan.value = null
+    const success = await fetchPlans({ patient_id: props.patientId, page: currentPage.value, page_size: pageSize })
+    if (revision === request) error.value = !success
+    return
   }
+  if (selectedPlan.value?.id !== id || selectedPlan.value?.patient_id !== props.patientId) {
+    selectedPlan.value = null
+  }
+  const plan = await fetchPlan(id)
+  if (revision !== request) return
+  // A valid plan ID can still belong to another patient. Never render it
+  // under this patient's identity or use its items with this chart.
+  if (!plan || plan.id !== id || plan.patient_id !== props.patientId) {
+    selectedPlan.value = null
+    error.value = true
+    return
+  }
+  selectedPlan.value = plan
 }
 
-async function handleActivatePlan(plan: TreatmentPlan) {
-  const updated = await updatePlanStatus(plan.id, { status: 'active' })
-  if (updated) {
-    emit('plan-activated', updated)
-    loadPatientPlans()
-  }
-}
+onMounted(loadView)
+watch([currentPage, () => props.initialPlanId, () => props.patientId], loadView)
 
 async function handleGenerateBudget(plan: TreatmentPlan) {
+  if (loading.value || props.readonly || plan.patient_id !== props.patientId || !can(PERMISSIONS.budget.write)) return
   const result = await generateBudget(plan.id)
-  if (result) {
-    emit('budget-generated', plan.id)
-    // Navigate to budget
-    router.push(`/budgets/${result.budget_id}`)
-  }
-}
-
-async function handleDetailGenerateBudget() {
-  if (!selectedPlan.value) return
-  const result = await generateBudget(selectedPlan.value.id)
-  if (result) {
-    emit('budget-generated', selectedPlan.value.id)
-    router.push(`/budgets/${result.budget_id}`)
-  }
+  if (result?.budget_id) emit('budget-generated', result.budget_id)
 }
 
 function handleSchedule(plan: TreatmentPlan) {
-  router.push(`/appointments?patient_id=${plan.patient_id}&new=1&plan_id=${plan.id}`)
+  if (plan.patient_id !== props.patientId || !can(PERMISSIONS.appointments.write)) return
+  router.push({ path: '/appointments', query: { patient_id: props.patientId, new: '1', plan_id: plan.id } })
 }
 
 function handlePlanCreated(plan: TreatmentPlan) {
   showCreateModal.value = false
-  // Open the newly created plan
-  openPlanDetail(plan.id)
+  if (plan.patient_id === props.patientId) emit('select-plan', plan.id)
 }
-
-async function handlePlanUpdated() {
-  // Refresh the detail view with updated data
-  if (selectedPlan.value) {
-    const updated = await fetchPlan(selectedPlan.value.id)
-    if (updated) {
-      selectedPlan.value = updated
-    }
-  }
-}
-
-async function handlePlanCancelled() {
-  // Cancelling a plan ends its lifecycle — back to the list so the user sees
-  // the updated status and can pick another plan.
-  selectedPlan.value = null
-  view.value = 'list'
-  await loadPatientPlans()
-}
-
-watch(() => props.patientId, () => {
-  currentPage.value = 1
-  loadPatientPlans()
-})
-
-// ============================================================================
-// Lifecycle
-// ============================================================================
-
-onMounted(async () => {
-  await loadPatientPlans()
-
-  // If initialPlanId provided, open that plan directly
-  if (props.initialPlanId) {
-    openPlanDetail(props.initialPlanId)
-  }
-})
-
-// Watch for initialPlanId changes (e.g., from diagnosis mode)
-watch(() => props.initialPlanId, (newId) => {
-  if (newId) {
-    openPlanDetail(newId)
-  }
-})
 </script>
 
 <template>
-  <div>
-    <!-- List View -->
+  <div class="min-w-0 space-y-3">
+    <UAlert
+      v-if="!initialPlanId && error"
+      color="error"
+      :title="t('errors.loadFailed')"
+      :actions="[{ label: t('common.retry'), onClick: loadView }]"
+    />
     <PlansListView
-      v-if="view === 'list'"
+      v-else-if="!initialPlanId"
       v-model:page="currentPage"
       :plans="plans"
       :patient-id="patientId"
@@ -172,28 +87,45 @@ watch(() => props.initialPlanId, (newId) => {
       :total="total"
       :total-pages="totalPages"
       :page-size="pageSize"
-      @view-plan="openPlanDetail"
+      @view-plan="id => emit('select-plan', id)"
       @create-plan="showCreateModal = true"
-      @activate-plan="handleActivatePlan"
       @generate-budget="handleGenerateBudget"
       @schedule="handleSchedule"
     />
+    <template v-else>
+      <UButton
+        icon="i-lucide-arrow-left"
+        color="neutral"
+        variant="ghost"
+        @click="emit('select-plan')"
+      >
+        {{ t('clinical.plans.title') }}
+      </UButton>
+      <UAlert
+        v-if="error"
+        color="error"
+        :title="t('errors.loadFailed')"
+        :actions="[{ label: t('common.retry'), onClick: loadView }]"
+      />
+      <PlanDetailView
+        v-else-if="selectedPlan"
+        :key="selectedPlan.id"
+        :plan="selectedPlan"
+        :patient-id="patientId"
+        :readonly="readonly"
+        @updated="loadView"
+        @generate-budget="selectedPlan && handleGenerateBudget(selectedPlan)"
+        @schedule="selectedPlan && handleSchedule(selectedPlan)"
+        @cancelled="emit('select-plan')"
+      />
+      <USkeleton
+        v-else
+        class="h-64 w-full"
+      />
+    </template>
 
-    <!-- Detail View -->
-    <PlanDetailView
-      v-else-if="selectedPlan"
-      :plan="selectedPlan"
-      :patient-id="patientId"
-      :readonly="readonly"
-      @updated="handlePlanUpdated"
-      @activate="loadPatientPlans()"
-      @generate-budget="handleDetailGenerateBudget"
-      @schedule="router.push(`/appointments?patient_id=${patientId}&new=1&plan_id=${selectedPlan?.id ?? ''}`)"
-      @cancelled="handlePlanCancelled"
-    />
-
-    <!-- Create Plan Modal -->
     <TreatmentPlanModal
+      v-if="!readonly"
       v-model="showCreateModal"
       :patient-id="patientId"
       @saved="handlePlanCreated"

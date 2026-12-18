@@ -7,6 +7,7 @@
  * ``submit`` payload. The parent decides where to write (note_type / owner).
  */
 
+import { PERMISSIONS } from '~~/app/config/permissions'
 import type { Document, NoteTemplate, NoteType } from '~~/app/types'
 
 const props = defineProps<{
@@ -81,12 +82,14 @@ function attachmentIcon(doc: Document): string {
 }
 
 const { t, te } = useI18n()
+const { can } = usePermissions()
 const { metaFor } = useNoteTypeMeta()
 const { listTemplates } = useClinicalNotes()
 
 const meta = computed(() => metaFor(props.noteType))
 const body = ref(props.initialBody ?? '')
-const bindToTooth = ref(props.toothNumber !== null && props.toothNumber !== undefined)
+const boundTooth = ref(props.toothNumber)
+const bindToTooth = ref(boundTooth.value != null)
 const templates = ref<NoteTemplate[]>([])
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 
@@ -101,12 +104,23 @@ watch(
 watch(
   () => props.toothNumber,
   (val) => {
-    bindToTooth.value = val !== null && val !== undefined
+    // Preserve a draft's tooth even if the user inspects another tooth.
+    if (body.value.trim()) return
+    boundTooth.value = val
+    bindToTooth.value = val != null
   }
 )
 
+let templateRequest = 0
 async function refreshTemplates() {
-  templates.value = await listTemplates(category.value)
+  const request = ++templateRequest
+  templates.value = []
+  try {
+    const rows = await listTemplates(category.value)
+    if (request === templateRequest) templates.value = rows
+  } catch {
+    // Templates are optional. The user can still write a note manually.
+  }
 }
 
 function applyTemplate(tpl: NoteTemplate) {
@@ -120,7 +134,7 @@ function applyTemplate(tpl: NoteTemplate) {
 
 function handleSubmit() {
   const next = body.value.trim()
-  if (!next || props.busy) return
+  if (!next || props.busy || uploadingAttachment.value) return
   // Keep body/attachedDocs intact until the parent confirms the save —
   // on failure the draft must survive so the user can retry. Parents
   // that tear the composer down (v-if) reset it by unmounting; parents
@@ -128,8 +142,8 @@ function handleSubmit() {
   emit('submit', {
     body: next,
     toothNumber:
-      props.noteType === 'diagnosis' && bindToTooth.value && props.toothNumber
-        ? props.toothNumber
+      props.noteType === 'diagnosis' && bindToTooth.value && boundTooth.value
+        ? boundTooth.value
         : null,
     attachmentDocumentIds: attachedDocs.value.map(d => d.id)
   })
@@ -143,6 +157,8 @@ function handleCancel() {
 
 /** Clear the draft after the parent confirmed a successful save. */
 function reset() {
+  boundTooth.value = props.toothNumber
+  bindToTooth.value = boundTooth.value != null
   body.value = ''
   attachedDocs.value = []
 }
@@ -171,6 +187,7 @@ watch(category, refreshTemplates)
       <UButton
         v-for="tpl in templates"
         :key="tpl.id"
+        :disabled="busy"
         size="xs"
         variant="ghost"
         @click="applyTemplate(tpl)"
@@ -182,7 +199,8 @@ watch(category, refreshTemplates)
     <textarea
       ref="textareaRef"
       v-model="body"
-      :rows="6"
+      :rows="4"
+      :aria-label="t('clinicalNotes.composer.placeholder')"
       :placeholder="t('clinicalNotes.composer.placeholder')"
       class="composer-textarea"
       :disabled="busy"
@@ -190,7 +208,7 @@ watch(category, refreshTemplates)
 
     <!-- Inline attachments (photos + documents). Only when patientId is provided. -->
     <div
-      v-if="patientId"
+      v-if="patientId && can(PERMISSIONS.documents.write)"
       class="space-y-1"
     >
       <div
@@ -250,14 +268,14 @@ watch(category, refreshTemplates)
 
     <div class="flex flex-wrap items-center gap-2 justify-between">
       <label
-        v-if="noteType === 'diagnosis' && !hideToothBinding && toothNumber"
+        v-if="noteType === 'diagnosis' && !hideToothBinding && boundTooth"
         class="flex items-center gap-2 text-caption text-muted"
       >
         <UCheckbox
           v-model="bindToTooth"
           :disabled="busy"
         />
-        <span>{{ t('clinicalNotes.composer.bindToTooth', { n: toothNumber }) }}</span>
+        <span>{{ t('clinicalNotes.composer.bindToTooth', { n: boundTooth }) }}</span>
       </label>
       <span v-else />
 
@@ -265,7 +283,7 @@ watch(category, refreshTemplates)
         <UButton
           variant="ghost"
           size="sm"
-          :disabled="busy"
+          :disabled="busy || uploadingAttachment"
           @click="handleCancel"
         >
           {{ t('actions.cancel') }}
@@ -274,7 +292,7 @@ watch(category, refreshTemplates)
           color="primary"
           size="sm"
           :loading="busy"
-          :disabled="!body.trim()"
+          :disabled="!body.trim() || uploadingAttachment"
           @click="handleSubmit"
         >
           {{ t('actions.save') }}

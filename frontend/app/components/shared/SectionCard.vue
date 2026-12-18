@@ -45,7 +45,7 @@ const iconColorVar = computed(() => {
       v-if="!noHeader && (title || icon || $slots.actions || $slots.subtitle)"
       #header
     >
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <UIcon
             v-if="icon"
@@ -56,7 +56,7 @@ const iconColorVar = computed(() => {
           <div class="min-w-0">
             <h2
               v-if="title"
-              class="text-h3 text-default truncate"
+              class="text-h3 text-default text-pretty"
             >
               {{ title }}
             </h2>
@@ -70,7 +70,7 @@ const iconColorVar = computed(() => {
         </div>
         <div
           v-if="$slots.actions"
-          class="flex items-center gap-2 shrink-0"
+          class="flex flex-wrap items-center gap-2 min-w-0"
         >
           <slot name="actions" />
         </div>

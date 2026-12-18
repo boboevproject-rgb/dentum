@@ -394,6 +394,8 @@ class AppointmentService:
         """
         if not planned_item_ids:
             return
+        if len(set(planned_item_ids)) != len(planned_item_ids):
+            raise ValueError("Duplicate planned treatment")
 
         provider = planned_work_registry.get()
         if provider is None:
@@ -467,10 +469,14 @@ class AppointmentService:
         planned_item_ids = data.pop("planned_item_ids", None)
 
         await AppointmentService._normalize_times(db, clinic_id, data)
+        if data["end_time"] <= data["start_time"]:
+            raise ValueError("Appointment end time must be after its start")
 
         await AppointmentService._resolve_cabinet(db, clinic_id, data)
 
-        if planned_item_ids and data.get("patient_id"):
+        if planned_item_ids:
+            if not data.get("patient_id"):
+                raise ValueError("Planned treatments require a patient")
             await AppointmentService.validate_planned_items(
                 db, clinic_id, data["patient_id"], planned_item_ids
             )
@@ -572,6 +578,13 @@ class AppointmentService:
         requested_assistant_id = data.pop("assistant_id", None)
 
         await AppointmentService._normalize_times(db, appointment.clinic_id, data)
+        # Partial updates, including drag-resizes, can supply just one end.
+        # Compare UTC instants only after normalising naive clinic times.
+        if data.get("start_time") or data.get("end_time"):
+            start = data.get("start_time") or appointment.start_time
+            end = data.get("end_time") or appointment.end_time
+            if end <= start:
+                raise ValueError("Appointment end time must be after its start")
 
         # Cabinet changes go through assign_cabinet() so the audit trail
         # + bus event fire. Pop the fields here and apply after the core
@@ -597,11 +610,21 @@ class AppointmentService:
             await AppointmentService._resolve_cabinet(db, appointment.clinic_id, tmp)
             resolved_cabinet_id = tmp["cabinet_id"]
 
-        if planned_item_ids:
-            patient_id = data.get("patient_id") or appointment.patient_id
-            if patient_id:
+        patient_id = data.get("patient_id") or appointment.patient_id
+        if patient_id != appointment.patient_id and appointment.treatments:
+            raise ValueError("Cannot change the patient of a visit with linked treatments")
+
+        additions: list[UUID] = []
+        if planned_item_ids is not None:
+            if len(set(planned_item_ids)) != len(planned_item_ids):
+                raise ValueError("Duplicate planned treatment")
+            if planned_item_ids and not patient_id:
+                raise ValueError("Planned treatments require a patient")
+            existing_ids = {t.planned_treatment_item_id for t in appointment.treatments}
+            additions = [item for item in planned_item_ids if item not in existing_ids]
+            if additions:
                 await AppointmentService.validate_planned_items(
-                    db, appointment.clinic_id, patient_id, planned_item_ids
+                    db, appointment.clinic_id, patient_id, additions
                 )
 
         for key, value in data.items():
@@ -617,14 +640,22 @@ class AppointmentService:
             raise
 
         if planned_item_ids is not None:
+            # A link carries visit-specific notes and completion evidence.
+            # Retain its identity when adding or reordering other items.
+            order = {item: i for i, item in enumerate(planned_item_ids)}
             for existing in list(appointment.treatments):
-                await db.delete(existing)
+                if existing.planned_treatment_item_id not in order:
+                    await db.delete(existing)
             await db.flush()
 
             provider = planned_work_registry.get()
-            if provider:
-                await provider.attach_planned_items(db, appointment.id, planned_item_ids)
+            if additions and provider:
+                await provider.attach_planned_items(db, appointment.id, additions)
 
+            await db.refresh(appointment, ["treatments"])
+            for treatment in appointment.treatments:
+                treatment.display_order = order[treatment.planned_treatment_item_id]
+            await db.flush()
             await db.refresh(appointment, ["treatments"])
             for treatment in appointment.treatments:
                 await db.refresh(treatment, ["planned_item", "catalog_item"])
@@ -654,7 +685,7 @@ class AppointmentService:
                 },
             )
 
-        await db.refresh(appointment, ["assistant"])
+        await db.refresh(appointment, ["assistant", "patient", "professional"])
 
         return appointment
 

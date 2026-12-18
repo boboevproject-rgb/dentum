@@ -6,6 +6,8 @@ interface Props {
   patient: PatientExtended
   isMinor: boolean
   canEdit: boolean
+  canEditEmergency: boolean
+  showEmergency: boolean
 }
 
 const props = defineProps<Props>()
@@ -124,6 +126,7 @@ const guardianRelationshipLabel = computed(() => {
 
     <!-- Emergency contact sub-block -->
     <section
+      v-if="showEmergency"
       class="mt-4 pt-4 border-t border-default"
       aria-labelledby="emergency-contact-title"
     >
@@ -140,7 +143,7 @@ const guardianRelationshipLabel = computed(() => {
           {{ t('patients.emergencyContact.title') }}
         </h3>
         <UButton
-          v-if="canEdit && patient.emergency_contact"
+          v-if="canEditEmergency && patient.emergency_contact"
           variant="ghost"
           color="neutral"
           icon="i-lucide-pencil"
@@ -185,7 +188,7 @@ const guardianRelationshipLabel = computed(() => {
         />
         <span class="text-body">{{ t('patients.emergencyContact.noContact') }}</span>
         <UButton
-          v-if="canEdit"
+          v-if="canEditEmergency"
           variant="link"
           color="warning"
           size="sm"
@@ -199,7 +202,7 @@ const guardianRelationshipLabel = computed(() => {
 
     <!-- Legal guardian sub-block (only if minor) -->
     <section
-      v-if="isMinor"
+      v-if="showEmergency && isMinor"
       class="mt-4 pt-4 border-t border-default"
       aria-labelledby="legal-guardian-title"
     >
@@ -216,7 +219,7 @@ const guardianRelationshipLabel = computed(() => {
           {{ t('patients.legalGuardian.title') }}
         </h3>
         <UButton
-          v-if="canEdit && patient.legal_guardian"
+          v-if="canEditEmergency && patient.legal_guardian"
           variant="ghost"
           color="neutral"
           icon="i-lucide-pencil"
@@ -261,7 +264,7 @@ const guardianRelationshipLabel = computed(() => {
         />
         <span class="text-body">{{ t('patients.contactInfo.guardianRequired') }}</span>
         <UButton
-          v-if="canEdit"
+          v-if="canEditEmergency"
           variant="link"
           color="warning"
           size="sm"

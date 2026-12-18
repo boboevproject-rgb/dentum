@@ -9,7 +9,7 @@
  * - Keyboard navigation (←/→/Home/End)
  * - Touch/drag support
  */
-import { toISODate } from '~~/app/utils/wallClock'
+import { clinicToday, parseDateOnly } from '~~/app/utils/wallClock'
 
 const props = defineProps<{
   dates: Array<{ date: string, change_count: number }>
@@ -22,6 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { currentClinic } = useClinicState()
 
 // ============================================================================
 // Refs & State
@@ -37,7 +38,7 @@ const isDragging = ref(false)
 /** Whether last date in array is today (merges with"Now" position) */
 const lastDateIsToday = computed(() => {
   const lastDate = props.dates.at(-1)?.date
-  const today = toISODate(new Date())
+  const today = clinicToday(currentClinic.value?.timezone)
   return lastDate === today
 })
 
@@ -77,7 +78,7 @@ const thumbLabel = computed(() => {
 
 /** Format date for display (e.g.,"15 ene" or"Jan 15") */
 function formatDate(dateStr: string): string {
-  const date = new Date(dateStr + 'T00:00:00')
+  const date = parseDateOnly(dateStr)
   return date.toLocaleDateString(locale.value, {
     day: 'numeric',
     month: 'short'

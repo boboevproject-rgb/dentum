@@ -9,6 +9,7 @@
  * appointments gets an explicit "never visited" empty state.
  */
 import type { Appointment, PaginatedResponse, PatientExtended } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 import { clinicToday, parseWallClock } from '~~/app/utils/wallClock'
 import { clinicDayOffset } from '../../utils/date'
 
@@ -20,6 +21,7 @@ const props = defineProps<{ ctx: Ctx }>()
 
 const { t, locale } = useI18n()
 const api = useApi()
+const { can } = usePermissions()
 const { currentClinic } = useClinic()
 
 const patientId = computed(() => props.ctx.patient.id)
@@ -62,10 +64,10 @@ const href = computed(() => {
   if (!lastVisit.value) {
     // Never visited — same target as the next-appointment empty state:
     // the agenda with the patient pre-selected for booking.
-    return `/appointments?patient_id=${patientId.value}`
+    return can(PERMISSIONS.appointments.write) ? `/appointments?patient_id=${patientId.value}` : undefined
   }
   const date = lastVisit.value.start_time.split('T')[0]
-  return `/appointments?highlight=${lastVisit.value.id}&date=${date}`
+  return `/appointments?highlight=${lastVisit.value.id}&date=${date}&open=1`
 })
 
 const professionalName = computed(() => {
@@ -108,7 +110,7 @@ const professionalName = computed(() => {
     </div>
 
     <template #footer>
-      <span>{{ lastVisit ? t('patientDetail.openAppointment', 'Abrir cita') : t('patientDetail.scheduleAppointment', 'Agendar') }}</span>
+      <span v-if="lastVisit || can(PERMISSIONS.appointments.write)">{{ lastVisit ? t('patientDetail.openAppointment', 'Abrir cita') : t('patientDetail.scheduleAppointment', 'Agendar') }}</span>
     </template>
   </SummaryCard>
 </template>

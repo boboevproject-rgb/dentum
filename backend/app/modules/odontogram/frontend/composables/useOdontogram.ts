@@ -98,6 +98,7 @@ export function useOdontogram() {
     historicalTeeth: timeline.historicalTeeth,
     historicalTreatments: timeline.historicalTreatments,
     timelineLoading: timeline.loading,
+    timelineError: timeline.error,
     isViewingHistory: timeline.isViewingHistory,
     fetchTimeline: timeline.fetchTimeline,
     fetchOdontogramAtDate: timeline.fetchOdontogramAtDate,

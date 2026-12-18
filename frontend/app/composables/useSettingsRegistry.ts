@@ -368,7 +368,9 @@ export function useSettingsRegistry() {
   }
 
   function firstVisibleCategory(): VisibleCategory | null {
-    return categories.value[0] ?? null
+    // General only contains the clinic editor. Staff without read access
+    // start at their own account, including after a desktop-to-mobile resize.
+    return findCategory(can(PERMISSIONS.admin.clinicRead) ? 'general' : 'account')
   }
 
   // ---- Search index ----------------------------------------------------

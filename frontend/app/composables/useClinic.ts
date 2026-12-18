@@ -30,7 +30,7 @@ export function useClinic() {
 
   // Actions
   async function fetchClinic(): Promise<void> {
-    if (!auth.isAuthenticated.value) {
+    if (!auth.isAuthenticated.value || isLoading.value) {
       return
     }
 
@@ -38,7 +38,7 @@ export function useClinic() {
     try {
       // Get user's clinics (for MVP, we just use the first one)
       const response = await api.get<PaginatedResponse<Clinic>>('/api/v1/auth/clinics')
-      if (response.data.length > 0) {
+      if (auth.isAuthenticated.value && response.data.length > 0) {
         currentClinic.value = response.data[0] ?? null
       }
     } catch (error) {
@@ -159,7 +159,7 @@ export function useClinic() {
   }
 
   // Initialize clinic when auth state changes
-  watch(() => auth.isAuthenticated.value, async (isAuth) => {
+  if (import.meta.client) watch(() => auth.isAuthenticated.value, async (isAuth) => {
     if (isAuth && !currentClinic.value) {
       await fetchClinic()
     } else if (!isAuth) {

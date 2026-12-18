@@ -23,17 +23,20 @@ export interface AvailabilityPayload {
 
 export function useScheduleAvailability() {
   const api = useApi()
+  const { can } = usePermissions()
 
   async function fetch(
     params: { start: string, end: string, professional_id?: string }
   ): Promise<AvailabilityPayload | null> {
+    if (!can('schedules.availability.read')) return null
     const query = new URLSearchParams()
     query.set('start', params.start)
     query.set('end', params.end)
     if (params.professional_id) query.set('professional_id', params.professional_id)
     try {
       const res = await api.get<ApiResponse<AvailabilityPayload>>(
-        `/api/v1/schedules/availability?${query.toString()}`
+        `/api/v1/schedules/availability?${query.toString()}`,
+        { errorToast: false }
       )
       return res.data
     } catch (err: unknown) {

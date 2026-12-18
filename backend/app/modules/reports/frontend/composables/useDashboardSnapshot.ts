@@ -13,7 +13,7 @@
  * gracefully (useApi 403s are caught silently here).
  */
 import { useReports } from './useReports'
-import { toISODate } from '~~/app/utils/wallClock'
+import { clinicNow, toISODate } from '~~/app/utils/wallClock'
 import type {
   AppointmentFunnel,
   FirstVisitsSummary,
@@ -54,8 +54,8 @@ export interface DashboardState {
   aging: CardState<PaymentsAgingBuckets>
 }
 
-function defaultRange(): DashboardRange {
-  const now = new Date()
+function defaultRange(timeZone?: string | null): DashboardRange {
+  const now = clinicNow(timeZone)
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const first = new Date(today.getFullYear(), today.getMonth(), 1)
   return { from: toISODate(first), to: toISODate(today) }
@@ -89,6 +89,7 @@ export function useDashboardSnapshot() {
   const reports = useReports()
   const { can } = usePermissions()
   const route = useRoute()
+  const { currentClinic } = useClinicState()
 
   // Seed filters from URL on first mount so a bookmarked period is
   // honoured. Subsequent navigations don't reread (useState factory
@@ -99,7 +100,7 @@ export function useDashboardSnapshot() {
       const qFrom = typeof route.query.from === 'string' ? route.query.from : null
       const qTo = typeof route.query.to === 'string' ? route.query.to : null
       if (qFrom && qTo) return { from: qFrom, to: qTo }
-      return defaultRange()
+      return defaultRange(currentClinic.value?.timezone)
     }
   )
 
@@ -257,6 +258,14 @@ export function useDashboardSnapshot() {
     await Promise.allSettled(tasks)
   }
 
+  // A bookmarked period is explicit. For the default period, reconcile the
+  // SSR fallback with the clinic calendar once the client knows its zone.
+  watch(() => currentClinic.value?.timezone, (zone) => {
+    if (zone && !route.query.from && !route.query.to) {
+      const range = defaultRange(zone)
+      if (range.to !== filters.value.to || range.from !== filters.value.from) filters.value = range
+    }
+  })
   onMounted(() => {
     void refresh()
   })

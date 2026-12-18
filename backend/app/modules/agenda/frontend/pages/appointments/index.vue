@@ -1,755 +1,530 @@
 <script setup lang="ts">
-import type { Appointment } from '~~/app/types'
+import type { Appointment, AppointmentStatus } from '~~/app/types'
 import { defineAsyncComponent } from 'vue'
+import { PERMISSIONS } from '~~/app/config/permissions'
+import { clinicNow } from '~~/app/utils/wallClock'
+import { assignedTo } from '../../utils/worklist'
 import { formatLocalDate } from '../../utils/date'
+import { addDays, agendaDay, endTimestamp, timeAfter, weekStart } from '../../utils/scheduling'
 import { countAppointmentOverlaps } from '../../composables/countAppointmentOverlaps'
+import { APPOINTMENT_STATUSES } from '../../composables/useAppointmentStatus'
 
-// Mode-specific scheduler views are heavy (drag grids, overlap math, mobile
-// timeline). Lazy-load each so the initial /agenda payload only ships the
-// active mode for the current viewport.
 const AppointmentCalendar = defineAsyncComponent(() => import('../../components/clinical/AppointmentCalendar.vue'))
 const AppointmentDailyView = defineAsyncComponent(() => import('../../components/clinical/AppointmentDailyView.vue'))
 const AppointmentKanbanView = defineAsyncComponent(() => import('../../components/clinical/AppointmentKanbanView.vue'))
 const AppointmentMobileDayView = defineAsyncComponent(() => import('../../components/clinical/AppointmentMobileDayView.vue'))
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 const clinic = useClinic()
+const auth = useAuth()
+const { can } = usePermissions()
+const canWrite = computed(() => can(PERMISSIONS.appointments.write))
 const { appointments, isLoading, error: loadError, fetchAppointments, updateAppointment } = useAppointments()
 const { professionals, fetchProfessionals, getProfessionalColor } = useProfessionals()
+const { statusLabel, isTerminal } = useAppointmentStatus()
 const { isMobile } = useBreakpoint()
+const notes = useAppointmentNotesIndicator()
+const timezone = computed(() => clinic.currentClinic.value?.timezone)
 
-// Query params for pre-selecting patient from treatment plan flow
-const initialPatientId = ref<string | undefined>(
-  typeof route.query.patient_id === 'string' ? route.query.patient_id : undefined
-)
-// Set by the treatment-plan flow: preselect this plan's pending
-// treatments in the create modal (#207).
-const initialPlanId = ref<string | undefined>(
-  typeof route.query.plan_id === 'string' ? route.query.plan_id : undefined
-)
+type ViewMode = 'list' | 'week' | 'day' | 'kanban'
+const viewMode = ref<ViewMode>('list')
+const showSlots = computed(() => isMobile.value && viewMode.value === 'day')
+const views = computed(() => [
+  { value: 'list', label: t('appointments.schedule.list'), icon: 'i-lucide-list' },
+  { value: 'day', label: t(isMobile.value ? 'appointments.schedule.slots' : 'appointments.dailyView'), icon: 'i-lucide-calendar' },
+  ...isMobile.value
+    ? []
+    : [
+        { value: 'week', label: t('appointments.weeklyView'), icon: 'i-lucide-calendar-days' },
+        { value: 'kanban', label: t('appointments.schedule.board'), icon: 'i-lucide-columns-3' }
+      ]
+])
 
-// View mode state
-const viewMode = ref<'week' | 'day' | 'kanban'>('week')
+const currentDate = ref(clinicNow(timezone.value))
+const dateKey = computed(() => formatLocalDate(currentDate.value))
+const monday = computed(() => weekStart(currentDate.value))
+const weekly = computed(() => viewMode.value === 'week')
+const highlightedAppointmentId = ref<string | null>(null)
+const ready = ref(false)
+const moving = ref(false)
 
-// Week state (for weekly view)
-const currentWeekStart = ref<Date>(getMonday(new Date()))
-
-// Day state (for daily view)
-const currentDate = ref<Date>(new Date())
-
-// Cabinet filter state
 const selectedCabinets = ref<string[]>([])
-
-// Professional filter state
 const selectedProfessionals = ref<string[]>([])
+const selectedStatus = ref<AppointmentStatus | 'all'>('all')
+const search = ref('')
+const mine = ref(false)
+const showMine = computed(() => ['dentist', 'hygienist', 'assistant'].includes(auth.role.value || ''))
+const filtered = computed(() => Boolean(
+  selectedCabinets.value.length || selectedProfessionals.value.length
+  || search.value.trim() || selectedStatus.value !== 'all' || mine.value
+))
 
-// Highlight state (from reschedule navigation)
-const highlightedAppointmentId = ref<string | null>(
-  typeof route.query.highlight === 'string' ? route.query.highlight : null
-)
-const highlightDate = typeof route.query.date === 'string' ? route.query.date : null
-
-// Navigate to correct week if highlight date provided
-if (highlightDate) {
-  const targetDate = new Date(highlightDate + 'T00:00:00')
-  currentWeekStart.value = getMonday(targetDate)
-  currentDate.value = targetDate
+function clearFilters() {
+  selectedCabinets.value = []
+  selectedProfessionals.value = []
+  selectedStatus.value = 'all'
+  search.value = ''
+  mine.value = false
 }
 
-// Clear highlight after a delay (let user see it, then clear for future interactions)
-function clearHighlight() {
-  highlightedAppointmentId.value = null
-  router.replace({ query: { ...route.query, highlight: undefined, date: undefined } })
-}
+const professionalsWithColors = computed(() => professionals.value.map(prof => ({
+  ...prof,
+  color: getProfessionalColor(prof.id)
+})))
 
-// Initialize selected cabinets when clinic loads
-watch(() => clinic.cabinets.value, (cabinets) => {
-  if (cabinets.length > 0 && selectedCabinets.value.length === 0) {
-    selectedCabinets.value = cabinets.map(c => c.name)
-  }
-}, { immediate: true })
+const shownProfessionals = computed(() => professionalsWithColors.value.filter(prof =>
+  !selectedProfessionals.value.length || selectedProfessionals.value.includes(prof.id)
+))
 
-// Initialize selected professionals when professionals load
-watch(professionals, (profs) => {
-  if (profs.length > 0 && selectedProfessionals.value.length === 0) {
-    selectedProfessionals.value = profs.map(p => p.id)
-  }
-}, { immediate: true })
+const cabinetOptions = computed(() => clinic.cabinets.value.map(cab => cab.name))
+const professionalOptions = computed(() => professionals.value.map(prof => ({
+  label: `${prof.first_name} ${prof.last_name}`,
+  value: prof.id
+})))
+const statusOptions = computed(() => [
+  { value: 'all' as const, label: t('appointments.schedule.all') },
+  ...APPOINTMENT_STATUSES.map(value => ({ value, label: statusLabel(value) }))
+])
 
-// Filtered appointments based on selected cabinets and professionals
 const filteredAppointments = computed(() => {
-  let result = appointments.value
-
-  // Filter by cabinet — unassigned appointments (#51) always pass the
-  // cabinet filter so the receptionist can still see and drop-assign them.
-  if (selectedCabinets.value.length > 0) {
-    result = result.filter(
-      apt => apt.cabinet === null || selectedCabinets.value.includes(apt.cabinet)
-    )
-  }
-
-  // Filter by professional
-  if (selectedProfessionals.value.length > 0) {
-    result = result.filter(apt => selectedProfessionals.value.includes(apt.professional_id))
-  }
-
-  return result
+  const query = search.value.trim().toLocaleLowerCase()
+  const digits = query.replace(/\D/g, '')
+  return appointments.value.filter((apt) => {
+    if (showSlots.value) return true // never hide occupied slots in the free-time calculation
+    if (selectedCabinets.value.length && apt.cabinet && !selectedCabinets.value.includes(apt.cabinet)) return false
+    if (selectedProfessionals.value.length && !selectedProfessionals.value.includes(apt.professional_id)) return false
+    if (viewMode.value !== 'list') return true
+    if (apt.start_time.slice(0, 10) !== dateKey.value) return false
+    if (mine.value && !assignedTo(apt, auth.role.value, auth.user.value?.id)) return false
+    if (selectedStatus.value !== 'all' && apt.status !== selectedStatus.value) return false
+    if (!query) return true
+    const p = apt.patient
+    if (!p) return false
+    const name = `${p.first_name} ${p.last_name} ${p.first_name}`.toLocaleLowerCase()
+    return name.includes(query) || Boolean(digits && p.phone?.replace(/\D/g, '').includes(digits))
+  })
 })
 
-// Cabinet filter options
-const cabinetFilterOptions = computed(() => {
-  return clinic.cabinets.value.map(cab => ({
-    label: cab.name,
-    value: cab.name,
-    color: cab.color
-  }))
-})
-
-// Professional filter options
-const professionalFilterOptions = computed(() => {
-  return professionals.value.map(prof => ({
-    label: `${prof.first_name} ${prof.last_name}`,
-    value: prof.id,
-    color: getProfessionalColor(prof.id)
-  }))
-})
-
-// Professionals with colors for calendar
-const professionalsWithColors = computed(() => {
-  return professionals.value.map(prof => ({
-    ...prof,
-    color: getProfessionalColor(prof.id)
-  }))
-})
-
-// Toggle cabinet filter
-function toggleCabinet(cabinetName: string) {
-  const index = selectedCabinets.value.indexOf(cabinetName)
-  if (index === -1) {
-    selectedCabinets.value.push(cabinetName)
-  } else {
-    selectedCabinets.value.splice(index, 1)
-  }
-}
-
-// Select all cabinets
-function selectAllCabinets() {
-  selectedCabinets.value = clinic.cabinets.value.map(c => c.name)
-}
-
-// Toggle professional filter
-function toggleProfessional(professionalId: string) {
-  const index = selectedProfessionals.value.indexOf(professionalId)
-  if (index === -1) {
-    selectedProfessionals.value.push(professionalId)
-  } else {
-    selectedProfessionals.value.splice(index, 1)
-  }
-}
-
-// #51: clicking a pill on the kanban professionals strip focuses the
-// board on that single pro. Null = clear the filter and restore the
-// full selection.
-function handleProfessionalFilter(professionalId: string | null) {
-  if (professionalId === null) {
-    selectedProfessionals.value = professionals.value.map(p => p.id)
-  } else {
-    selectedProfessionals.value = [professionalId]
-  }
-}
-
-// Select all professionals
-function selectAllProfessionals() {
-  selectedProfessionals.value = professionals.value.map(p => p.id)
-}
-
-// Modal state
 const isModalOpen = ref(false)
 const selectedAppointment = ref<Appointment | null>(null)
-const initialDate = ref<Date | undefined>()
-const initialTime = ref<string | undefined>()
-const initialEndTime = ref<string | undefined>()
-const initialProfessionalId = ref<string | undefined>()
-const initialCabinet = ref<string | null | undefined>()
+const initialDate = ref<Date>()
+const initialTime = ref<string>()
+const initialEndTime = ref<string>()
+const initialProfessionalId = ref<string>()
+const initialCabinet = ref<string | null>()
+const initialPatientId = ref<string>()
+const initialPlanId = ref<string>()
 
-// Get Monday of the current week
-function getMonday(date: Date): Date {
-  const d = new Date(date)
-  const day = d.getDay()
-  const diff = day === 0 ? -6 : 1 - day
-  d.setDate(d.getDate() + diff)
-  d.setHours(0, 0, 0, 0)
-  return d
-}
-
-// Get week end (Sunday)
-function getWeekEnd(start: Date): Date {
-  const end = new Date(start)
-  end.setDate(end.getDate() + 6)
-  end.setHours(23, 59, 59, 999)
-  return end
-}
-
-// Load appointments for current week
-async function loadWeekAppointments() {
-  const start = currentWeekStart.value
-  const end = getWeekEnd(start)
-  await fetchAppointments(start, end)
-}
-
-// Reload whichever window the active view is showing. Used both after
-// local mutations and when another surface (e.g. the copilot) signals it
-// changed agenda data.
-async function reloadActiveView() {
-  if (!isMobile.value && viewMode.value === 'week') {
-    await loadWeekAppointments()
-  } else {
-    await loadDayAppointments()
-  }
-}
-
-// The copilot (or any other surface) can book/cancel appointments without
-// this page knowing. Refetch when the data bus signals an ``agenda`` change.
-useDataBus().on('agenda', reloadActiveView)
-
-// Handle week change
-async function handleWeekChange(newStart: Date) {
-  currentWeekStart.value = newStart
-  await loadWeekAppointments()
-}
-
-// Handle slot click from weekly view - open modal for new appointment
-function handleSlotClick(date: Date, time: string) {
+function openCreateModal(
+  date = currentDate.value,
+  time?: string,
+  end?: string,
+  professionalId?: string,
+  cabinet?: string
+) {
+  if (!canWrite.value) return
   selectedAppointment.value = null
   initialDate.value = date
   initialTime.value = time
-  initialEndTime.value = undefined
-  initialProfessionalId.value = undefined
-  initialCabinet.value = undefined
-  // Keep initialPatientId from URL so patient is pre-selected
+  initialEndTime.value = end
+  initialProfessionalId.value = professionalId ?? (selectedProfessionals.value.length === 1 ? selectedProfessionals.value[0] : undefined)
+  initialCabinet.value = cabinet ?? (selectedCabinets.value.length === 1 ? selectedCabinets.value[0] : undefined)
   isModalOpen.value = true
 }
 
-// Handle free-slot tap from mobile timeline (#61) — pre-fill the
-// composer with the gap's start, duration (via end time) and the
-// resource (professional or cabinet) the user was viewing.
+function openAppointment(apt: Appointment) {
+  selectedAppointment.value = apt
+  isModalOpen.value = true
+}
+
 function handleFreeSlotTap(payload: {
   slot: { start: Date, end: Date, durationMin: number }
   resource: { kind: 'professional' | 'cabinet', id: string }
 }) {
   const { slot, resource } = payload
-  selectedAppointment.value = null
-  initialDate.value = new Date(slot.start)
-  initialTime.value = `${String(slot.start.getHours()).padStart(2, '0')}:${String(slot.start.getMinutes()).padStart(2, '0')}`
-  // Cap suggested end at the gap end so the modal picks the closest
-  // valid duration option without overflowing into the next event.
-  initialEndTime.value = `${String(slot.end.getHours()).padStart(2, '0')}:${String(slot.end.getMinutes()).padStart(2, '0')}`
-  if (resource.kind === 'professional') {
-    initialProfessionalId.value = resource.id
-    initialCabinet.value = undefined
-  } else {
-    initialProfessionalId.value = undefined
-    initialCabinet.value = resource.id
-  }
-  isModalOpen.value = true
+  const start = [slot.start.getHours(), slot.start.getMinutes()].map(n => String(n).padStart(2, '0')).join(':')
+  const duration = Math.min(slot.durationMin, clinic.slotDuration.value)
+  openCreateModal(slot.start, start, timeAfter(start, duration),
+    resource.kind === 'professional' ? resource.id : undefined,
+    resource.kind === 'cabinet' ? resource.id : undefined)
 }
 
-// Handle drag-to-create from weekly view - open modal with end time pre-filled
-function handleSlotDragCreate(date: Date, startTime: string, endTime: string) {
-  selectedAppointment.value = null
-  initialDate.value = date
-  initialTime.value = startTime
-  initialEndTime.value = endTime
-  initialProfessionalId.value = undefined
-  initialCabinet.value = undefined
-  // Keep initialPatientId from URL so patient is pre-selected
-  isModalOpen.value = true
-}
-
-// Handle slot click from daily view - open modal with professional pre-selected
-function handleDailySlotClick(professionalId: string, time: string) {
-  selectedAppointment.value = null
-  initialDate.value = currentDate.value
-  initialTime.value = time
-  initialEndTime.value = undefined
-  initialProfessionalId.value = professionalId
-  initialCabinet.value = undefined
-  // Keep initialPatientId from URL so patient is pre-selected
-  isModalOpen.value = true
-}
-
-// Handle drag-to-create from daily view - open modal with professional and end time pre-filled
-function handleDailySlotDragCreate(professionalId: string, startTime: string, endTime: string) {
-  selectedAppointment.value = null
-  initialDate.value = currentDate.value
-  initialTime.value = startTime
-  initialEndTime.value = endTime
-  initialProfessionalId.value = professionalId
-  initialCabinet.value = undefined
-  // Keep initialPatientId from URL so patient is pre-selected
-  isModalOpen.value = true
-}
-
-// Handle date change in daily view
-function handleDateChange(newDate: Date) {
-  currentDate.value = newDate
-  loadDayAppointments()
-}
-
-// Load appointments for current day (daily view)
-async function loadDayAppointments() {
-  const start = new Date(currentDate.value)
-  start.setHours(0, 0, 0, 0)
-  const end = new Date(currentDate.value)
-  end.setHours(23, 59, 59, 999)
-  await fetchAppointments(start, end)
-}
-
-// Handle appointment move in daily view (changes professional)
-async function handleDailyAppointmentMove(appointmentId: string, newProfessionalId: string, newStartTime: string, newEndTime: string) {
-  const date = formatLocalDate(currentDate.value)
-
-  // Check for overlaps and show warning (with new professional)
-  checkAndWarnOverlaps(appointmentId, date, newStartTime, newEndTime, newProfessionalId)
-
-  try {
-    await updateAppointment(appointmentId, {
-      professional_id: newProfessionalId,
-      start_time: `${date}T${newStartTime}:00`,
-      end_time: `${date}T${newEndTime}:00`
-    })
-    toast.add({
-      title: t('common.success'),
-      description: t('appointments.updated'),
-      color: 'success'
-    })
-    await loadDayAppointments()
-  } catch (error: unknown) {
-    const fetchError = error as { statusCode?: number }
-    if (fetchError.statusCode === 409) {
-      toast.add({
-        title: t('common.error'),
-        description: t('appointments.conflict'),
-        color: 'error'
-      })
-    } else {
-      toast.add({
-        title: t('common.error'),
-        description: t('common.serverError'),
-        color: 'error'
-      })
-    }
-    await loadDayAppointments()
-  }
-}
-
-// Handle appointment resize in daily view
-async function handleDailyAppointmentResize(appointmentId: string, newEndTime: string) {
-  const date = formatLocalDate(currentDate.value)
-  const appointment = appointments.value.find(a => a.id === appointmentId)
-  const startTime = appointment?.start_time.split('T')[1]?.substring(0, 5) ?? '00:00'
-
-  // Check for overlaps and show warning
-  checkAndWarnOverlaps(appointmentId, date, startTime, newEndTime)
-
-  try {
-    await updateAppointment(appointmentId, {
-      end_time: `${date}T${newEndTime}:00`
-    })
-    toast.add({
-      title: t('common.success'),
-      description: t('appointments.updated'),
-      color: 'success'
-    })
-    await loadDayAppointments()
-  } catch (error: unknown) {
-    const fetchError = error as { statusCode?: number }
-    if (fetchError.statusCode === 409) {
-      toast.add({
-        title: t('common.error'),
-        description: t('appointments.conflict'),
-        color: 'error'
-      })
-    } else {
-      toast.add({
-        title: t('common.error'),
-        description: t('common.serverError'),
-        color: 'error'
-      })
-    }
-    await loadDayAppointments()
-  }
-}
-
-// Check for overlaps and show warning toast
-function checkAndWarnOverlaps(
-  appointmentId: string,
-  newDate: string,
-  newStartTime: string,
-  newEndTime: string,
-  professionalId?: string,
-  cabinet?: string
-) {
-  const appointment = appointments.value.find(a => a.id === appointmentId)
-  if (!appointment) return
-
-  const { sameProfessional: sameProfessionalCount, sameCabinet: sameCabinetCount }
-    = countAppointmentOverlaps(appointments.value, {
-      appointmentId,
-      date: newDate,
-      startTime: newStartTime,
-      endTime: newEndTime,
-      professionalId: professionalId ?? appointment.professional_id,
-      cabinet: cabinet ?? appointment.cabinet
-    })
-
-  if (sameProfessionalCount > 0 || sameCabinetCount > 0) {
-    const warnings: string[] = []
-    if (sameProfessionalCount > 0) {
-      warnings.push(t('appointments.overlapProfessional', { count: sameProfessionalCount }))
-    }
-    if (sameCabinetCount > 0) {
-      warnings.push(t('appointments.overlapCabinet', { count: sameCabinetCount }))
-    }
-
-    toast.add({
-      title: t('appointments.overlapWarning'),
-      description: warnings.join('. '),
-      color: 'warning',
-      icon: 'i-lucide-alert-triangle'
-    })
-  }
-}
-
-// Handle appointment click - open modal for edit
-function handleAppointmentClick(appointment: Appointment) {
-  selectedAppointment.value = appointment
-  initialDate.value = undefined
-  initialTime.value = undefined
-  initialEndTime.value = undefined
-  initialProfessionalId.value = undefined
-  initialCabinet.value = undefined
-  initialPatientId.value = undefined
-  isModalOpen.value = true
-}
-
-// Handle modal save
-async function handleSaved() {
-  // Clear initial patient and URL params so it doesn't pre-select on next open
-  if (initialPatientId.value) {
+watch(isModalOpen, (open) => {
+  if (!open) {
     initialPatientId.value = undefined
-    router.replace({ query: {} })
-  }
-  await reloadActiveView()
-}
-
-// Handle appointment cancelled
-async function handleCancelled() {
-  // Clear initial patient and URL params
-  if (initialPatientId.value) {
-    initialPatientId.value = undefined
-    router.replace({ query: {} })
-  }
-  await reloadActiveView()
-}
-
-// Handle appointment move (drag to different day/time)
-async function handleAppointmentMove(appointmentId: string, newDate: string, newStartTime: string, newEndTime: string) {
-  // Check for overlaps and show warning
-  checkAndWarnOverlaps(appointmentId, newDate, newStartTime, newEndTime)
-
-  try {
-    await updateAppointment(appointmentId, {
-      start_time: `${newDate}T${newStartTime}:00`,
-      end_time: `${newDate}T${newEndTime}:00`
-    })
-    toast.add({
-      title: t('common.success'),
-      description: t('appointments.updated'),
-      color: 'success'
-    })
-    await loadWeekAppointments()
-  } catch (error: unknown) {
-    const fetchError = error as { statusCode?: number }
-    if (fetchError.statusCode === 409) {
-      toast.add({
-        title: t('common.error'),
-        description: t('appointments.conflict'),
-        color: 'error'
-      })
-    } else {
-      toast.add({
-        title: t('common.error'),
-        description: t('common.serverError'),
-        color: 'error'
-      })
-    }
-    await loadWeekAppointments() // Refresh to reset visual state
-  }
-}
-
-// Handle appointment resize (change duration)
-async function handleAppointmentResize(appointmentId: string, newEndTime: string) {
-  const appointment = appointments.value.find(a => a.id === appointmentId)
-  if (!appointment) return
-
-  const date = appointment.start_time.split('T')[0] ?? ''
-  const startTime = appointment.start_time.split('T')[1]?.substring(0, 5) ?? '00:00'
-
-  // Check for overlaps and show warning
-  checkAndWarnOverlaps(appointmentId, date, startTime, newEndTime)
-
-  try {
-    await updateAppointment(appointmentId, {
-      end_time: `${date}T${newEndTime}:00`
-    })
-    toast.add({
-      title: t('common.success'),
-      description: t('appointments.updated'),
-      color: 'success'
-    })
-    await loadWeekAppointments()
-  } catch (error: unknown) {
-    const fetchError = error as { statusCode?: number }
-    if (fetchError.statusCode === 409) {
-      toast.add({
-        title: t('common.error'),
-        description: t('appointments.conflict'),
-        color: 'error'
-      })
-    } else {
-      toast.add({
-        title: t('common.error'),
-        description: t('common.serverError'),
-        color: 'error'
-      })
-    }
-    await loadWeekAppointments() // Refresh to reset visual state
-  }
-}
-
-// Open create modal from header button
-function openCreateModal() {
-  selectedAppointment.value = null
-  initialDate.value = viewMode.value === 'day' ? currentDate.value : new Date()
-  initialTime.value = '09:00'
-  initialEndTime.value = undefined
-  initialProfessionalId.value = undefined
-  initialCabinet.value = undefined
-  // Keep initialPatientId from URL so patient is pre-selected
-  isModalOpen.value = true
-}
-
-// Watch view mode changes to load appropriate data
-watch(viewMode, async (mode) => {
-  if (mode === 'week') {
-    await loadWeekAppointments()
-  } else {
-    // Daily + kanban views share the same one-day window.
-    await loadDayAppointments()
+    initialPlanId.value = undefined
   }
 })
 
-// Load initial data
-onMounted(async () => {
-  await Promise.all([
-    isMobile.value ? loadDayAppointments() : loadWeekAppointments(),
-    fetchProfessionals()
-  ])
-  if (route.query.new === '1') {
-    openCreateModal()
-    router.replace({ query: { ...route.query, new: undefined } })
+async function reloadActiveView(background = false) {
+  const first = weekly.value ? monday.value : currentDate.value
+  return fetchAppointments(first, weekly.value ? addDays(first, 6) : first, background)
+}
+
+useDataBus().on('agenda', () => reloadActiveView())
+
+function clearHighlight() {
+  highlightedAppointmentId.value = null
+  if (route.query.highlight) void router.replace({ query: { ...route.query, highlight: undefined } })
+}
+
+// The date, view and optional highlighted visit survive a round trip to
+// the patient chart. Booking parameters are consumed once, even on cancel.
+function navigateDay(day: Date, view: string = viewMode.value, highlight?: string) {
+  void router.replace({ query: { date: formatLocalDate(day), view, highlight } })
+}
+
+function shiftDate(direction: number) {
+  navigateDay(addDays(currentDate.value, direction * (weekly.value ? 7 : 1)))
+}
+
+async function applyLocation() {
+  const query = route.query
+  const nextView = views.value.find(option => option.value === query.view)?.value || 'list'
+  const day = agendaDay(query.date) ?? clinicNow(timezone.value)
+  const changed = !ready.value || formatLocalDate(day) !== dateKey.value || nextView !== viewMode.value
+  if (nextView !== viewMode.value) clearFilters()
+  if (changed) {
+    viewMode.value = nextView as ViewMode
+    currentDate.value = day
   }
+  highlightedAppointmentId.value = typeof query.highlight === 'string' ? query.highlight : null
+  if (highlightedAppointmentId.value) clearFilters()
+  ready.value = true
+  const loaded = changed ? reloadActiveView() : Promise.resolve(appointments.value)
+  const booking = query.new === '1' || typeof query.patient_id === 'string'
+  if (booking || query.open === '1') {
+    const rows = await loaded
+    if (query !== route.query) return
+    if (booking && canWrite.value) {
+      initialPatientId.value = typeof query.patient_id === 'string' ? query.patient_id : undefined
+      initialPlanId.value = typeof query.plan_id === 'string' ? query.plan_id : undefined
+      openCreateModal()
+    } else if (booking) {
+      toast.add({ title: t('appointments.schedule.noPermission'), color: 'error' })
+    } else {
+      const apt = rows.find(row => row.id === highlightedAppointmentId.value)
+      if (apt) openAppointment(apt)
+      else if (!loadError.value) toast.add({ title: t('appointments.schedule.notFound'), color: 'warning' })
+    }
+    void router.replace({ query: { date: dateKey.value, view: viewMode.value, highlight: query.highlight } })
+  }
+}
+
+watch(() => route.fullPath, () => {
+  if (route.path === '/appointments') void applyLocation()
+})
+watch(timezone, () => {
+  if (ready.value && !agendaDay(route.query.date)) void applyLocation()
+})
+watch(isMobile, (mobile) => {
+  if (!ready.value) return
+  if (mobile && (weekly.value || viewMode.value === 'kanban')) navigateDay(currentDate.value, 'list')
+  if (viewMode.value === 'day') clearFilters()
 })
 
-// Reload on mobile/desktop toggle so we have the right data window
-watch(isMobile, async (mobile) => {
-  if (mobile) {
-    await loadDayAppointments()
-  } else if (viewMode.value === 'week') {
-    await loadWeekAppointments()
+// Scope the notes watcher to the page. A global "wired" flag outlived
+// its component and disabled all future refreshes after navigation.
+watch(appointments, (rows) => {
+  if (ready.value) void notes.fetchFor(rows.map(a => a.id))
+})
+
+async function handleSaved(apt: Appointment) {
+  const savedDate = agendaDay(apt.start_time.slice(0, 10))
+  if (!savedDate) return
+  clearFilters()
+  if (dateKey.value === formatLocalDate(savedDate) && viewMode.value === 'list') {
+    navigateDay(savedDate, 'list', apt.id)
+    await reloadActiveView(true)
   } else {
-    await loadDayAppointments()
+    navigateDay(savedDate, 'list', apt.id)
   }
+}
+
+async function reschedule(id: string, date: string, start: string, end: string, professionalId?: string) {
+  const apt = appointments.value.find(a => a.id === id)
+  if (!apt || !canWrite.value || moving.value || isTerminal(apt.status)) return
+  const newEnd = endTimestamp(date, end)
+  if (!newEnd || newEnd <= `${date}T${start}:00`) {
+    toast.add({ title: t('appointments.schedule.timeError'), color: 'error' })
+    return
+  }
+  const overlaps = countAppointmentOverlaps(appointments.value, {
+    appointmentId: id, date, startTime: start, endTime: end,
+    professionalId: professionalId ?? apt.professional_id, cabinet: apt.cabinet
+  })
+  if ((overlaps.sameProfessional || overlaps.sameCabinet)
+    && !window.confirm(`${t('appointments.overlapWarning')}. ${t('appointments.schedule.conflictConfirm')}`)) return
+  moving.value = true
+  try {
+    await updateAppointment(id, {
+      start_time: `${date}T${start}:00`,
+      end_time: newEnd,
+      professional_id: professionalId
+    })
+    toast.add({ title: t('appointments.updated'), color: 'success' })
+  } catch (error) {
+    const conflict = (error as { statusCode?: number }).statusCode === 409
+    toast.add({ title: t(conflict ? 'appointments.conflict' : 'common.serverError'), color: 'error' })
+  } finally {
+    moving.value = false
+    await reloadActiveView(true)
+  }
+}
+
+function resize(id: string, end: string) {
+  const apt = appointments.value.find(a => a.id === id)
+  if (apt) void reschedule(id, apt.start_time.slice(0, 10), apt.start_time.slice(11, 16), end)
+}
+
+function syncVisibleDay() {
+  if (document.visibilityState !== 'visible' || isModalOpen.value || moving.value || isLoading.value || weekly.value) return
+  if (!agendaDay(route.query.date) && dateKey.value !== formatLocalDate(clinicNow(timezone.value))) {
+    void applyLocation()
+    return
+  }
+  void reloadActiveView(true)
+}
+
+let poll: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  void fetchProfessionals()
+  void applyLocation()
+  document.addEventListener('visibilitychange', syncVisibleDay)
+  poll = setInterval(syncVisibleDay, 30_000)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', syncVisibleDay)
+  clearInterval(poll)
 })
 </script>
 
 <template>
-  <div class="h-full flex flex-col w-full min-w-0 overflow-hidden">
-    <PageHeader :title="t('appointments.title')">
-      <template #actions>
-        <SegmentedControl
-          v-if="!isMobile"
-          :model-value="viewMode"
-          :options="[
-            { value: 'week', label: t('appointments.weeklyView'), icon: 'i-lucide-calendar-days' },
-            { value: 'day', label: t('appointments.dailyView'), icon: 'i-lucide-calendar' },
-            { value: 'kanban', label: t('appointments.kanbanView'), icon: 'i-lucide-kanban-square' }
-          ]"
-          @update:model-value="(v) => (viewMode = v as 'week' | 'day' | 'kanban')"
+  <section class="flex min-w-0 flex-col gap-4">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-display text-default">
+        {{ t('appointments.title') }}
+      </h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-refresh-cw"
+          :aria-label="t('appointments.schedule.refresh')"
+          :title="t('appointments.schedule.refresh')"
+          :loading="isLoading"
+          class="min-h-10 min-w-10 justify-center"
+          @click="reloadActiveView()"
         />
         <UButton
-          v-if="!isMobile"
-          color="primary"
-          variant="soft"
+          v-if="canWrite"
           icon="i-lucide-plus"
-          @click="openCreateModal"
+          class="min-h-10"
+          @click="openCreateModal()"
         >
           {{ t('appointments.create') }}
         </UButton>
-      </template>
-    </PageHeader>
+      </div>
+    </header>
 
-    <!-- Filters (hidden on mobile to save space; mobile uses simple day view) -->
-    <div
-      v-if="!isMobile"
-      class="flex flex-wrap items-center gap-x-6 gap-y-[var(--density-gap,0.75rem)] mb-[var(--density-gap,1rem)] shrink-0"
-    >
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div
-        v-if="cabinetFilterOptions.length > 0"
-        class="flex items-center gap-2 flex-wrap"
+        v-if="!showSlots"
+        class="flex max-w-full flex-wrap items-center gap-1.5"
       >
-        <span class="text-caption text-subtle">
-          {{ t('appointments.cabinet') }}
-        </span>
-        <FilterChip
-          v-for="cabinet in cabinetFilterOptions"
-          :key="cabinet.value"
-          :label="cabinet.label"
-          :color="cabinet.color"
-          :selected="selectedCabinets.includes(cabinet.value)"
-          @toggle="toggleCabinet(cabinet.value)"
-        />
         <UButton
-          v-if="selectedCabinets.length < cabinetFilterOptions.length"
+          color="neutral"
+          variant="outline"
+          class="min-h-10"
+          @click="navigateDay(clinicNow(timezone))"
+        >
+          {{ t('appointments.today') }}
+        </UButton>
+        <UButton
           variant="ghost"
           color="neutral"
-          size="xs"
-          @click="selectAllCabinets"
-        >
-          {{ t('common.selectAll') }}
-        </UButton>
-      </div>
-
-      <div
-        v-if="professionalFilterOptions.length > 0"
-        class="flex items-center gap-2 min-w-0 flex-1"
-      >
-        <span class="text-caption text-subtle shrink-0">
-          {{ t('appointments.professional') }}
-        </span>
-        <div class="flex items-center gap-2 overflow-x-auto no-scrollbar min-w-0 [&>*]:shrink-0">
-          <FilterChip
-            v-for="prof in professionalFilterOptions"
-            :key="prof.value"
-            :label="prof.label"
-            :color="prof.color"
-            :initials="prof.label.split(' ').map((n: string) => n.charAt(0)).join('').substring(0, 2).toUpperCase()"
-            :selected="selectedProfessionals.includes(prof.value)"
-            @toggle="toggleProfessional(prof.value)"
+          icon="i-lucide-chevron-left"
+          class="min-h-10"
+          :aria-label="t(weekly ? 'appointments.prevWeek' : 'common.previous')"
+          @click="shiftDate(-1)"
+        />
+        <div class="min-w-0">
+          <DatePickerField
+            :model-value="dateKey"
+            @update:model-value="(v: string) => navigateDay(agendaDay(v) || currentDate)"
           />
         </div>
         <UButton
-          v-if="selectedProfessionals.length < professionalFilterOptions.length"
           variant="ghost"
           color="neutral"
-          size="xs"
-          class="shrink-0"
-          @click="selectAllProfessionals"
-        >
-          {{ t('common.selectAll') }}
-        </UButton>
+          icon="i-lucide-chevron-right"
+          class="min-h-10"
+          :aria-label="t(weekly ? 'appointments.nextWeek' : 'common.next')"
+          @click="shiftDate(1)"
+        />
+        <span
+          v-if="!weekly"
+          class="hidden text-sm capitalize text-muted lg:inline"
+        >{{ currentDate.toLocaleDateString(locale, { weekday: 'long' }) }}</span>
       </div>
+      <SegmentedControl
+        :model-value="viewMode"
+        :options="views"
+        :full-width="isMobile"
+        class="max-w-full"
+        @update:model-value="(v: string) => navigateDay(currentDate, v)"
+      />
     </div>
 
-    <!-- Calendar -->
-    <div class="flex-1 min-h-0 min-w-0">
-      <!-- Load error — never render a blank calendar that reads as a
-           free week (issue #101). The banner replaces the grid until a
-           retry succeeds. -->
+    <div class="overflow-hidden rounded-xl border border-default bg-surface shadow-xs">
+      <div
+        v-if="!showSlots"
+        class="flex flex-wrap items-center gap-2 border-b border-default bg-elevated/30 p-3"
+      >
+        <UInput
+          v-if="viewMode === 'list'"
+          v-model="search"
+          type="search"
+          icon="i-lucide-search"
+          class="min-w-0 flex-[1_1_14rem]"
+          :placeholder="t('appointments.schedule.search')"
+          :aria-label="t('appointments.schedule.search')"
+        />
+        <USelect
+          v-if="viewMode === 'list'"
+          v-model="selectedStatus"
+          :items="statusOptions"
+          :aria-label="t('appointments.status.label')"
+          class="min-w-0 flex-[1_1_9rem] lg:max-w-48"
+        />
+        <USelect
+          v-if="professionalOptions.length"
+          v-model="selectedProfessionals"
+          multiple
+          icon="i-lucide-stethoscope"
+          :items="professionalOptions"
+          :placeholder="t('appointments.schedule.allDoctors')"
+          :aria-label="t('appointments.professional')"
+          class="min-w-0 flex-[1_1_10rem] lg:max-w-52"
+        />
+        <USelect
+          v-if="cabinetOptions.length"
+          v-model="selectedCabinets"
+          multiple
+          icon="i-lucide-door-open"
+          :items="cabinetOptions"
+          :placeholder="t('appointments.schedule.allRooms')"
+          :aria-label="t('appointments.cabinet')"
+          class="min-w-0 flex-[1_1_9rem] lg:max-w-48"
+        />
+        <UButton
+          v-if="viewMode === 'list' && showMine"
+          :variant="mine ? 'soft' : 'ghost'"
+          :color="mine ? 'primary' : 'neutral'"
+          :aria-pressed="mine"
+          icon="i-lucide-user-round"
+          @click="mine = !mine"
+        >
+          {{ t('appointments.schedule.mine') }}
+        </UButton>
+        <UButton
+          v-if="filtered"
+          variant="ghost"
+          color="neutral"
+          icon="i-lucide-filter-x"
+          :aria-label="t('appointments.schedule.clear')"
+          :title="t('appointments.schedule.clear')"
+          @click="clearFilters"
+        />
+      </div>
       <UAlert
         v-if="loadError && !isLoading"
         icon="i-lucide-triangle-alert"
         color="error"
         variant="subtle"
         :title="t('appointments.loadError')"
-        :actions="[{
-          label: t('common.retry'),
-          color: 'error',
-          variant: 'soft',
-          onClick: () => reloadActiveView()
-        }]"
+        :actions="[{ label: t('common.retry'), color: 'error', variant: 'soft', onClick: () => void reloadActiveView() }]"
       />
-
-      <!-- Mobile day view (replaces all desktop views on <md) -->
-      <AppointmentMobileDayView
-        v-else-if="isMobile"
+      <div
+        v-else-if="!ready || isLoading"
+        class="grid gap-3 p-4"
+        aria-busy="true"
+      >
+        <USkeleton
+          v-for="i in 4"
+          :key="i"
+          class="h-16 w-full rounded-lg"
+        />
+      </div>
+      <AppointmentDayList
+        v-else-if="viewMode === 'list'"
         :appointments="filteredAppointments"
-        :professionals="professionalsWithColors"
-        :cabinets="clinic.cabinets.value"
-        :current-date="currentDate"
-        :is-loading="isLoading"
+        :filtered="filtered"
         :highlighted-appointment-id="highlightedAppointmentId"
-        @appointment-click="handleAppointmentClick"
-        @date-change="handleDateChange"
-        @create-at="(d) => { currentDate = d; openCreateModal() }"
-        @free-slot-tap="handleFreeSlotTap"
+        @appointment-click="openAppointment"
         @highlight-cleared="clearHighlight"
+        @clear="clearFilters"
       />
-
-      <!-- Weekly view -->
-      <AppointmentCalendar
-        v-else-if="viewMode === 'week'"
-        :appointments="filteredAppointments"
-        :cabinets="clinic.cabinets.value"
-        :professionals="professionalsWithColors"
-        :current-week-start="currentWeekStart"
-        :is-loading="isLoading"
-        :highlighted-appointment-id="highlightedAppointmentId"
-        @slot-click="handleSlotClick"
-        @slot-drag-create="handleSlotDragCreate"
-        @appointment-click="handleAppointmentClick"
-        @week-change="handleWeekChange"
-        @appointment-move="handleAppointmentMove"
-        @appointment-resize="handleAppointmentResize"
-        @highlight-cleared="clearHighlight"
-      />
-
-      <!-- Daily view -->
-      <AppointmentDailyView
-        v-else-if="viewMode === 'day'"
-        :appointments="filteredAppointments"
-        :professionals="professionalsWithColors"
-        :current-date="currentDate"
-        :is-loading="isLoading"
-        :highlighted-appointment-id="highlightedAppointmentId"
-        @slot-click="handleDailySlotClick"
-        @slot-drag-create="handleDailySlotDragCreate"
-        @appointment-click="handleAppointmentClick"
-        @date-change="handleDateChange"
-        @appointment-move="handleDailyAppointmentMove"
-        @appointment-resize="handleDailyAppointmentResize"
-        @highlight-cleared="clearHighlight"
-      />
-
-      <!-- Kanban view -->
-      <AppointmentKanbanView
+      <div
         v-else
-        :appointments="filteredAppointments"
-        :cabinets="clinic.cabinets.value"
-        :professionals="professionalsWithColors"
-        :current-date="currentDate"
-        :is-loading="isLoading"
-        @appointment-click="handleAppointmentClick"
-        @date-change="handleDateChange"
-        @professional-filter="handleProfessionalFilter"
-      />
+        class="h-[max(32rem,calc(100dvh-19rem))] min-w-0 md:p-3"
+      >
+        <AppointmentMobileDayView
+          v-if="showSlots"
+          :appointments="filteredAppointments"
+          :professionals="professionalsWithColors"
+          :cabinets="clinic.cabinets.value.filter(c => c.is_active !== false)"
+          :current-date="currentDate"
+          :highlighted-appointment-id="highlightedAppointmentId"
+          @appointment-click="openAppointment"
+          @date-change="(d) => navigateDay(d)"
+          @create-at="(d) => openCreateModal(d)"
+          @free-slot-tap="handleFreeSlotTap"
+          @highlight-cleared="clearHighlight"
+        />
+        <AppointmentCalendar
+          v-else-if="weekly"
+          :appointments="filteredAppointments"
+          :cabinets="clinic.cabinets.value"
+          :professionals="professionalsWithColors"
+          :current-week-start="monday"
+          :highlighted-appointment-id="highlightedAppointmentId"
+          @slot-click="openCreateModal"
+          @slot-drag-create="openCreateModal"
+          @appointment-click="openAppointment"
+          @appointment-move="reschedule"
+          @appointment-resize="resize"
+          @highlight-cleared="clearHighlight"
+        />
+        <AppointmentDailyView
+          v-else-if="viewMode === 'day'"
+          :appointments="filteredAppointments"
+          :professionals="shownProfessionals"
+          :current-date="currentDate"
+          :highlighted-appointment-id="highlightedAppointmentId"
+          @slot-click="(id, start) => openCreateModal(currentDate, start, undefined, id)"
+          @slot-drag-create="(id, start, end) => openCreateModal(currentDate, start, end, id)"
+          @appointment-click="openAppointment"
+          @appointment-move="(id, pro, start, end) => reschedule(id, dateKey, start, end, pro)"
+          @appointment-resize="resize"
+          @highlight-cleared="clearHighlight"
+        />
+        <AppointmentKanbanView
+          v-else
+          :appointments="filteredAppointments"
+          :cabinets="clinic.cabinets.value"
+          :professionals="professionalsWithColors"
+          :current-date="currentDate"
+          :professional-filter="selectedProfessionals.length === 1 ? selectedProfessionals[0] : null"
+          @appointment-click="openAppointment"
+          @professional-filter="(id) => selectedProfessionals = id ? [id] : []"
+        />
+      </div>
     </div>
 
-    <!-- Appointment Modal -->
     <AppointmentModal
       v-model:open="isModalOpen"
       :appointment="selectedAppointment"
@@ -762,17 +537,7 @@ watch(isMobile, async (mobile) => {
       :initial-plan-id="initialPlanId"
       :existing-appointments="appointments"
       @saved="handleSaved"
-      @cancelled="handleCancelled"
     />
-
-    <!-- Renders the post-completion follow-up modal once for the
-         whole agenda page. Triggered by `useCompletionFollowup()`
-         from QuickActions and Kanban after a `completed` transition. -->
     <CompletionFollowupHost />
-  </div>
+  </section>
 </template>
-
-<style scoped>
-.no-scrollbar::-webkit-scrollbar { display: none; }
-.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-</style>

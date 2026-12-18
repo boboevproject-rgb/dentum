@@ -1,26 +1,15 @@
 <script setup lang="ts">
-/**
- * Patient detail — dashboard-first IA.
- *
- * The page hosts a persistent sticky header + a UTabs strip. Resumen is
- * a dashboard of smart-cards: each card lives in (and is registered by)
- * its owning module via the ``patient.summary.cards`` slot. The page
- * only fetches data from its own module (``/api/v1/patients/{id}/extended``);
- * cross-module data (appointments, plans, ledger, allergies, etc.) is
- * fetched by the modules that own it inside their slot components.
- *
- * Cross-module data that the page used to fetch (emergency contact,
- * legal guardian, alerts, appointments, plans) now reaches the page
- * only through ``PatientExtended.active_alerts`` / the
- * patients_clinical slots — the page no longer reaches into other
- * modules' APIs directly.
- */
-import type { PatientExtended, ApiResponse } from '~~/app/types'
+import type { PatientExtended, ApiResponse, MedicalHistory } from '~~/app/types'
 import { errorMessage } from '~~/app/utils/error'
 import { PERMISSIONS } from '~~/app/config/permissions'
-import { parseDateOnly } from '~~/app/utils/wallClock'
+import { clinicNow, parseDateOnly } from '~~/app/utils/wallClock'
+
+import { patientReturnPath, patientWorkspace } from '../../utils/patientWorkspace'
+
+definePageMeta({ key: route => route.path })
 
 const { t } = useI18n()
+const { currentClinic } = useClinic()
 const route = useRoute()
 const router = useRouter()
 const api = useApi()
@@ -29,72 +18,63 @@ const { can } = usePermissions()
 const { resolve } = useModuleSlots()
 
 const patientId = route.params.id as string
-const patientIdRef = computed(() => patientId)
+const patientIdRef = computed(() =>
+  route.query.tab === 'info' || route.query.edit === 'medical' ? patientId : undefined
+)
 
-// Handle returnTo query param (from invoice edit page)
-const returnTo = computed(() => route.query.returnTo as string | undefined)
+const returnTo = computed(() => patientReturnPath(route.query.returnTo))
+const access = computed(() => patientWorkspace(can))
+const canReadEmergency = computed(() => can(PERMISSIONS.emergencyContact.read))
+const canReadMedical = computed(() => can(PERMISSIONS.medicalHistory.read))
 
-// Fetch patient identity from the patients module. The Resumen smart-
-// cards each fetch their own module's data via slot registration; the
-// page no longer mediates that traffic. The Datos tab still consumes
-// patients_clinical data through the legacy stitching below (emergency
-// contact, legal guardian, alerts) — that surface will move to
-// patients_clinical-owned cards in a follow-up; the goal of this PR is
-// to land the new IA without regressing Datos.
-const { data: patient, status, refresh } = await useAsyncData(
+// Optional modules can fail independently. An unavailable record must not
+// appear empty or be overwritten with a blank form.
+async function optionalRecord<T>(url: string, allowed: boolean) {
+  if (!allowed) return { data: undefined, failed: false }
+  try {
+    const { data } = await api.get<ApiResponse<T | null>>(url)
+    return { data: data ?? undefined, failed: false }
+  } catch {
+    return { data: undefined, failed: true }
+  }
+}
+
+const { data: patient, status, error, refresh, clear } = await useAsyncData(
   `patient:${patientId}`,
   async () => {
-    try {
-      const [identity, emergency, guardian, alertsResp] = await Promise.all([
-        api.get<ApiResponse<PatientExtended>>(
-          `/api/v1/patients/${patientId}/extended`
-        ),
-        api.get<ApiResponse<PatientExtended['emergency_contact']>>(
-          `/api/v1/patients_clinical/patients/${patientId}/emergency-contact`
-        ).catch(() => ({ data: null })),
-        api.get<ApiResponse<PatientExtended['legal_guardian']>>(
-          `/api/v1/patients_clinical/patients/${patientId}/legal-guardian`
-        ).catch(() => ({ data: null })),
-        api.get<ApiResponse<{ alerts: PatientExtended['active_alerts'] }>>(
-          `/api/v1/patients_clinical/patients/${patientId}/alerts`
-        ).catch(() => ({ data: { alerts: [] } }))
-      ])
-
-      return {
-        ...identity.data,
-        emergency_contact: emergency.data ?? undefined,
-        legal_guardian: guardian.data ?? undefined,
-        active_alerts: alertsResp.data?.alerts ?? []
-      } as PatientExtended
-    } catch (error: unknown) {
-      const fetchError = error as { statusCode?: number }
-      if (fetchError.statusCode === 404) {
-        throw createError({
-          statusCode: 404,
-          message: t('patients.notFound')
-        })
-      }
-      throw error
+    const clinicalPath = `/api/v1/patients_clinical/patients/${patientId}`
+    const [identity, emergency, guardian, alerts] = await Promise.all([
+      api.get<ApiResponse<PatientExtended>>(`/api/v1/patients/${patientId}/extended`),
+      optionalRecord<PatientExtended['emergency_contact']>(`${clinicalPath}/emergency-contact`, canReadEmergency.value),
+      optionalRecord<PatientExtended['legal_guardian']>(`${clinicalPath}/legal-guardian`, canReadEmergency.value),
+      optionalRecord<{ alerts: PatientExtended['active_alerts'] }>(`${clinicalPath}/alerts`, canReadMedical.value)
+    ])
+    return {
+      ...identity.data,
+      emergency_contact: emergency.data,
+      legal_guardian: guardian.data,
+      active_alerts: alerts.data?.alerts ?? [],
+      emergencyFailed: emergency.failed || guardian.failed,
+      alertsFailed: alerts.failed
     }
   }
 )
 
-// Medical-history composable lives in patients_clinical but is shared
-// via auto-import. We only need it here to drive the section-edit modal
-// (medical history form). The Resumen surfaces the same data through a
-// patients_clinical-owned card.
-const { medicalHistory, isSaving: isSavingMedical, saveMedicalHistory } = useMedicalHistory(patientIdRef)
+// Permission changes should refresh optional records only while the patient
+// is still readable. Logout also drops the permissions on the departing page.
+const canReadPatient = computed(() => can(PERMISSIONS.patients.read))
+function refreshIfAllowed() {
+  if (canReadPatient.value) return refresh()
+  clear()
+}
+watch([canReadPatient, canReadEmergency, canReadMedical], refreshIfAllowed)
+useDataBus().on('patients_clinical', refreshIfAllowed)
 
-// Clinicians land directly in the charting workspace; other staff keep
-// the patient summary as their starting point. Explicit tab links always
-// take precedence so invoices and shared links keep their destination.
-const defaultPatientTab = computed(() =>
-  (can(PERMISSIONS.odontogram.read) || can(PERMISSIONS.treatmentPlans.read))
-  && (can(PERMISSIONS.odontogram.write) || can(PERMISSIONS.treatmentPlans.write))
-    ? 'clinical'
-    : 'summary'
-)
-const activeTab = ref(defaultPatientTab.value)
+const {
+  medicalHistory, isLoading: loadingMedical, isSaving: isSavingMedical,
+  loadError: medicalError, saveMedicalHistory, fetchMedicalHistory
+} = useMedicalHistory(patientIdRef)
+const defaultPatientTab = computed(() => access.value.defaultTab)
 
 const tabs = computed(() => {
   const items: Array<{ value: string, label: string, icon: string, slot: string }> = [
@@ -106,7 +86,7 @@ const tabs = computed(() => {
     }
   ]
 
-  if (can(PERMISSIONS.odontogram.read) || can(PERMISSIONS.treatmentPlans.read)) {
+  if (access.value.modes.length) {
     items.push({
       value: 'clinical',
       label: t('patientDetail.tabs.clinical'),
@@ -122,7 +102,7 @@ const tabs = computed(() => {
     slot: 'info'
   })
 
-  if (can(PERMISSIONS.budget.read) || can(PERMISSIONS.billing.read)) {
+  if (can(PERMISSIONS.budget.read) || can(PERMISSIONS.billing.read) || can(PERMISSIONS.payments.recordRead) || can(PERMISSIONS.documents.read)) {
     items.push({
       value: 'administration',
       label: t('patientDetail.tabs.administration'),
@@ -150,30 +130,26 @@ const tabs = computed(() => {
   return items
 })
 
-// Permissions can hydrate after the route, and UTabs may initialize its own
-// value while mounting. Reapply a requested tab after either event settles.
-function syncActiveTabFromRoute() {
-  const requestedTab = typeof route.query.tab === 'string'
-    ? route.query.tab
-    : defaultPatientTab.value
-  activeTab.value = tabs.value.some(item => item.value === requestedTab)
-    ? requestedTab
-    : defaultPatientTab.value
-}
-
-watch(
-  [() => route.query.tab, defaultPatientTab, tabs],
-  syncActiveTabFromRoute,
-  { immediate: true, flush: 'post' }
-)
-
-onMounted(async () => {
-  await nextTick()
-  syncActiveTabFromRoute()
+// Derive the tab from the URL so switching tabs, reloading, and following
+// links into the same patient's chart all select the same workspace.
+const activeTab = computed<string>({
+  get() {
+    const requested = route.query.tab ?? (route.query.clinicalMode || route.query.planId ? 'clinical' : undefined)
+    return tabs.value.find(item => item.value === requested)?.value ?? defaultPatientTab.value
+  },
+  set(tab: string) {
+    if (tab === route.query.tab) return
+    router.replace({ query: { ...route.query, tab, edit: undefined, action: undefined } })
+  }
 })
 
 // Permissions used by Datos tab + edit modals.
-const canEditMedicalHistory = computed(() => can(PERMISSIONS.medicalHistory.write))
+const canEditMedicalHistory = computed(() =>
+  canReadMedical.value && can(PERMISSIONS.medicalHistory.write) && !loadingMedical.value && !medicalError.value
+)
+const canEditEmergency = computed(() =>
+  canReadEmergency.value && can(PERMISSIONS.emergencyContact.write) && !patient.value?.emergencyFailed
+)
 const canEditPatient = computed(() => can(PERMISSIONS.patients.write))
 
 // Section edit modals state
@@ -183,6 +159,9 @@ const editModalSection = ref<SectionType>('demographics')
 const isSubmitting = ref(false)
 
 function openSectionModal(section: SectionType) {
+  if (section === 'medical' && !canEditMedicalHistory.value) return
+  if ((section === 'billing' || section === 'demographics') && !canEditPatient.value) return
+  if ((section === 'emergency' || section === 'guardian') && !canEditEmergency.value) return
   editModalSection.value = section
   editModalOpen.value = true
 }
@@ -190,10 +169,11 @@ function openSectionModal(section: SectionType) {
 // Deep-link to a section modal: ?tab=info&edit=medical (medical-history
 // card) or ?tab=info&edit=billing (invoice pages, with returnTo).
 watch(
-  [() => route.query.edit, () => patient.value],
+  [() => route.query.edit, patient, canEditMedicalHistory, canEditPatient],
   ([edit]) => {
-    if ((edit === 'medical' || edit === 'billing') && patient.value && !editModalOpen.value) {
+    if (import.meta.client && (edit === 'medical' || edit === 'billing') && patient.value && !editModalOpen.value) {
       openSectionModal(edit)
+      if (editModalOpen.value) router.replace({ query: { ...route.query, tab: 'info', edit: undefined } })
     }
   },
   { immediate: true }
@@ -203,11 +183,10 @@ async function handleSectionSave(_section: SectionType, _data: Record<string, un
   await refresh()
 }
 
-async function handleMedicalSave() {
-  const success = await saveMedicalHistory()
-  if (success) {
-    editModalOpen.value = false
-  }
+async function handleMedicalSave(draft: MedicalHistory) {
+  if (!canEditMedicalHistory.value) return
+  const success = await saveMedicalHistory(draft)
+  if (success) editModalOpen.value = false
 }
 
 // Resumen smart-cards come from the slot registry. We read the live
@@ -226,7 +205,22 @@ const summaryActions = computed(() =>
 // Archive patient
 const isArchiveModalOpen = ref(false)
 
+async function restorePatient() {
+  if (isSubmitting.value || !canEditPatient.value) return
+  isSubmitting.value = true
+  try {
+    await api.post(`/api/v1/patients/${patientId}/restore`, undefined, { errorToast: false })
+    await refresh()
+    toast.add({ title: t('patients.updated'), color: 'success' })
+  } catch (error: unknown) {
+    toast.add({ title: errorMessage(error, t('common.serverError')), color: 'error' })
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
 async function archivePatient() {
+  if (isSubmitting.value || !canEditPatient.value || patient.value?.status !== 'active') return
   isSubmitting.value = true
 
   try {
@@ -255,7 +249,7 @@ async function archivePatient() {
 // Check if patient is a minor (under 18)
 const isMinor = computed(() => {
   if (!patient.value?.date_of_birth) return false
-  const today = new Date()
+  const today = clinicNow(currentClinic.value?.timezone)
   const birth = parseDateOnly(patient.value.date_of_birth)
   let years = today.getFullYear() - birth.getFullYear()
   const m = today.getMonth() - birth.getMonth()
@@ -278,43 +272,49 @@ function openEditPatient() {
 }
 
 function newAppointment() {
-  // Send the user to the agenda with `patient_id` in the URL. The agenda
-  // reads it into `initialPatientId` and forwards it to the create modal
-  // when the user picks a slot. No auto-open — the slot decides the
-  // date / time / cabinet.
-  router.push(`/appointments?patient_id=${patientId}`)
+  if (!access.value.book || patient.value?.status === 'archived') return
+  router.push({ path: '/appointments', query: { patient_id: patientId, new: '1' } })
 }
 
 function newNote() {
-  // Clinical-notes module owns the composer; we deep-link into the
-  // Resumen feed where it lives. A future iteration may expose a
-  // dedicated slot for "open composer" — keep it as a simple route
-  // change for now.
-  router.push(`/patients/${patientId}?tab=summary#new-note`)
+  if (!access.value.note) return
+  router.replace({ query: { ...route.query, tab: 'summary', action: 'newNote' }, hash: '#new-note' })
 }
 
 function collect() {
-  router.push(`/patients/${patientId}?tab=administration&adminMode=payments`)
+  if (!access.value.collect) return
+  router.replace({ query: { ...route.query, tab: 'administration', adminMode: 'payments' } })
 }
 </script>
 
 <template>
-  <div class="patient-detail space-y-4 pb-24 lg:pb-6">
+  <div class="patient-detail min-w-0 space-y-3 pb-24 lg:pb-6">
     <!-- Loading state -->
     <div
-      v-if="status === 'pending'"
+      v-if="status === 'pending' && !patient"
       class="space-y-4"
     >
       <USkeleton class="h-12 w-full" />
       <USkeleton class="h-96 w-full" />
     </div>
 
+    <UAlert
+      v-else-if="error || !patient"
+      color="error"
+      icon="i-lucide-triangle-alert"
+      :title="error?.statusCode === 404 ? t('patients.notFound') : t('errors.loadFailed')"
+      :actions="[
+        { label: t('common.retry'), onClick: () => refresh() },
+        { label: t('common.back'), onClick: goBack }
+      ]"
+    />
+
     <!-- Patient content -->
     <template v-else-if="patient">
       <!-- Return to invoice banner -->
       <div
-        v-if="returnTo"
-        class="alert-surface-info rounded-token-md px-3 py-2 flex items-center justify-between gap-3"
+        v-if="returnTo?.startsWith('/invoices/')"
+        class="alert-surface-info rounded-token-md px-3 py-2 flex flex-wrap items-center justify-between gap-3"
         role="status"
       >
         <span class="text-body">
@@ -342,13 +342,27 @@ function collect() {
         @archive="isArchiveModalOpen = true"
       />
 
-      <main class="w-full min-w-0">
+      <UAlert
+        v-if="patient.alertsFailed"
+        icon="i-lucide-triangle-alert"
+        color="warning"
+        :title="t('patients.alerts.label') + ' · ' + t('errors.loadFailed')"
+        :actions="[{ label: t('common.retry'), onClick: () => refresh() }]"
+      />
+
+      <div class="w-full min-w-0">
         <UTabs
           v-model="activeTab"
           :items="tabs"
           :default-value="defaultPatientTab"
-          class="w-full"
-          :ui="{ content: 'overflow-visible' }"
+          variant="link"
+          class="w-full min-w-0"
+          :ui="{
+            list: 'w-full justify-start overflow-x-auto border-b border-default p-0 gap-1',
+            trigger: 'min-h-11 grow-0 shrink-0 px-3 font-medium',
+            indicator: 'pointer-events-none',
+            content: 'min-w-0 overflow-visible'
+          }"
         >
           <!-- Resumen — smart-card grid + clinical-notes feed.
                The whole Resumen body is slot-driven; modules register
@@ -393,7 +407,10 @@ function collect() {
                   />
                 </div>
 
-                <section id="new-note">
+                <section
+                  id="new-note"
+                  class="scroll-mt-40"
+                >
                   <ModuleSlot
                     name="patient.summary.feed"
                     :ctx="{ patient }"
@@ -424,7 +441,19 @@ function collect() {
           <!-- Datos tab content -->
           <template #info>
             <div class="mt-4 space-y-3 lg:space-y-4 overflow-visible">
+              <USkeleton
+                v-if="loadingMedical"
+                class="h-40"
+              />
+              <UAlert
+                v-else-if="medicalError"
+                color="warning"
+                icon="i-lucide-triangle-alert"
+                :title="medicalError"
+                :actions="[{ label: t('common.retry'), onClick: fetchMedicalHistory }]"
+              />
               <MedicalSnapshotCard
+                v-else-if="canReadMedical"
                 :medical-history="medicalHistory"
                 :active-alerts="patient.active_alerts"
                 :can-edit="canEditMedicalHistory"
@@ -432,6 +461,13 @@ function collect() {
                 @complete-history="openSectionModal('medical')"
               />
 
+              <UAlert
+                v-if="patient.emergencyFailed"
+                icon="i-lucide-triangle-alert"
+                color="warning"
+                :title="t('patients.emergencyContact.title') + ' · ' + t('errors.loadFailed')"
+                :actions="[{ label: t('common.retry'), onClick: () => refresh() }]"
+              />
               <PersonalInfoCard
                 :patient="patient"
                 :can-edit="canEditPatient"
@@ -441,6 +477,8 @@ function collect() {
               <ContactInfoCard
                 :patient="patient"
                 :is-minor="isMinor"
+                :show-emergency="canReadEmergency && !patient.emergencyFailed"
+                :can-edit-emergency="canEditEmergency"
                 :can-edit="canEditPatient"
                 @edit-contact="openSectionModal('demographics')"
                 @edit-emergency="openSectionModal('emergency')"
@@ -459,7 +497,19 @@ function collect() {
               />
 
               <!-- Danger zone -->
-              <div class="alert-surface-danger rounded-token-lg px-4 py-3 flex items-center justify-between gap-4">
+              <UButton
+                v-if="canEditPatient && patient.status === 'archived'"
+                icon="i-lucide-archive-restore"
+                variant="outline"
+                :loading="isSubmitting"
+                @click="restorePatient"
+              >
+                {{ t('patients.restore') }}
+              </UButton>
+              <div
+                v-else-if="canEditPatient"
+                class="alert-surface-danger rounded-token-lg px-4 py-3 flex flex-wrap items-center justify-between gap-4"
+              >
                 <div class="min-w-0">
                   <div class="text-ui">
                     {{ t('patients.dangerZone.title') }}
@@ -483,12 +533,11 @@ function collect() {
 
           <!-- Clinical tab content (Odontogram + Treatment Plans) -->
           <template #clinical>
-            <div class="mt-4">
-              <ClinicalTab
-                :patient-id="patientId"
-                :readonly="!can(PERMISSIONS.odontogram.write)"
-              />
-            </div>
+            <ClinicalTab
+              class="mt-2"
+              :patient-id="patientId"
+              :readonly="!access.editChart"
+            />
           </template>
 
           <!-- Administration tab content (Budgets + Billing + Payments) -->
@@ -515,7 +564,7 @@ function collect() {
             </UCard>
           </template>
         </UTabs>
-      </main>
+      </div>
 
       <!-- Mobile bottom action bar -->
       <PatientBottomActionBar

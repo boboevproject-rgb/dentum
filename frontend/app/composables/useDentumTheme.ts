@@ -1,5 +1,5 @@
 export const DENTUM_THEME_OPTIONS = [
-  { id: 'clinical', labelKey: 'appearance.themes.clinical', swatch: '#0EA5E9' },
+  { id: 'clinical', labelKey: 'appearance.themes.clinical', swatch: '#08786F' },
   { id: 'mint', labelKey: 'appearance.themes.mint', swatch: '#10B981' },
   { id: 'lavender', labelKey: 'appearance.themes.lavender', swatch: '#8B5CF6' },
   { id: 'coral', labelKey: 'appearance.themes.coral', swatch: '#F43F5E' }

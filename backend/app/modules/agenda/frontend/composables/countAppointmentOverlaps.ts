@@ -38,7 +38,9 @@ export function countAppointmentOverlaps(
     if (apt.start_time.split('T')[0] !== query.date) continue
 
     const aptStart = toMinutes(apt.start_time.split('T')[1]?.substring(0, 5) ?? '00:00')
-    const aptEnd = toMinutes(apt.end_time.split('T')[1]?.substring(0, 5) ?? '00:00')
+    const aptEnd = apt.end_time.slice(0, 10) > query.date
+      ? 1440
+      : toMinutes(apt.end_time.split('T')[1]?.substring(0, 5) ?? '00:00')
     if (newStart >= aptEnd || newEnd <= aptStart) continue
 
     if (apt.professional_id === query.professionalId) sameProfessional++

@@ -181,3 +181,54 @@ export function useClinicalNotes() {
     listAttachments
   }
 }
+
+/** Keep the summary feed and the chairside sidebar on the same paging contract.
+ * A save, patient change, or filter change supersedes in-flight pagination. */
+export function usePatientNoteFeed(
+  patientId: Ref<string | undefined>,
+  canRead: Ref<boolean>,
+  getTypes?: () => NoteType[] | undefined
+) {
+  const { listRecentForPatient } = useClinicalNotes()
+  const entries = ref<RecentNoteEntry[]>([])
+  const loading = ref(false)
+  const loadingMore = ref(false)
+  const failed = ref(false)
+  const hasMore = ref(false)
+  let revision = 0
+
+  async function load(append: boolean) {
+    if (append && (loading.value || loadingMore.value || !entries.value.length)) return
+    const request = ++revision
+    const before = append ? entries.value.at(-1)?.created_at : undefined
+    if (!append) {
+      entries.value = []
+      hasMore.value = false
+    }
+    failed.value = false
+    loading.value = false
+    loadingMore.value = false
+    if (!patientId.value || !canRead.value) return
+    loading.value = !append
+    loadingMore.value = append
+    const limit = 20
+    try {
+      const rows = await listRecentForPatient(patientId.value, { limit, before, types: getTypes?.() })
+      if (request !== revision) return
+      entries.value.push(...rows)
+      hasMore.value = rows.length === limit
+    } catch {
+      if (request === revision) failed.value = true
+    } finally {
+      if (request === revision) {
+        loading.value = false
+        loadingMore.value = false
+      }
+    }
+  }
+
+  const refresh = () => load(false)
+  const loadMore = () => load(true)
+  watch([patientId, canRead], refresh, { immediate: true })
+  return { entries, loading, loadingMore, failed, hasMore, refresh, loadMore }
+}

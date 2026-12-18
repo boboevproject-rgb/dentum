@@ -8,26 +8,28 @@ import type {
   SystemicDiseaseEntry
 } from '~~/app/types'
 
-const DEFAULT_MEDICAL_HISTORY: MedicalHistory = {
-  allergies: [],
-  medications: [],
-  systemic_diseases: [],
-  surgical_history: [],
-  is_pregnant: false,
-  pregnancy_week: undefined,
-  is_lactating: false,
-  is_on_anticoagulants: false,
-  anticoagulant_medication: undefined,
-  inr_value: undefined,
-  last_inr_date: undefined,
-  is_smoker: false,
-  smoking_frequency: undefined,
-  alcohol_consumption: undefined,
-  bruxism: false,
-  adverse_reactions_to_anesthesia: false,
-  anesthesia_reaction_details: undefined,
-  last_updated_at: undefined,
-  last_updated_by: undefined
+function newMedicalHistory(): MedicalHistory {
+  return {
+    allergies: [],
+    medications: [],
+    systemic_diseases: [],
+    surgical_history: [],
+    is_pregnant: false,
+    pregnancy_week: undefined,
+    is_lactating: false,
+    is_on_anticoagulants: false,
+    anticoagulant_medication: undefined,
+    inr_value: undefined,
+    last_inr_date: undefined,
+    is_smoker: false,
+    smoking_frequency: undefined,
+    alcohol_consumption: undefined,
+    bruxism: false,
+    adverse_reactions_to_anesthesia: false,
+    anesthesia_reaction_details: undefined,
+    last_updated_at: undefined,
+    last_updated_by: undefined
+  }
 }
 
 export function useMedicalHistory(patientId: Ref<string | undefined>) {
@@ -36,34 +38,42 @@ export function useMedicalHistory(patientId: Ref<string | undefined>) {
   const toast = useToast()
   const { can } = usePermissions()
 
-  const medicalHistory = ref<MedicalHistory>({ ...DEFAULT_MEDICAL_HISTORY })
+  const medicalHistory = ref<MedicalHistory>(newMedicalHistory())
   const isLoading = ref(false)
   const isSaving = ref(false)
   const error = ref<string | null>(null)
+  const loadError = ref<string | null>(null)
+  const bus = useDataBus()
+  let generation = 0
 
   async function fetchMedicalHistory() {
+    const revision = ++generation
     if (!patientId.value) return
     // Reception sees emergency contacts only, not the medical history.
     if (!can(PERMISSIONS.medicalHistory.read)) return
 
     isLoading.value = true
+    loadError.value = null
     error.value = null
 
     try {
       const response = await api.get<ApiResponse<MedicalHistory>>(
         `/api/v1/patients_clinical/patients/${patientId.value}/medical-history`
       )
-      medicalHistory.value = response.data || { ...DEFAULT_MEDICAL_HISTORY }
+      if (revision === generation) medicalHistory.value = response.data || newMedicalHistory()
     } catch (e) {
-      error.value = t('patients.medicalHistory.fetchError')
+      if (revision !== generation) return
+      error.value = loadError.value = t('patients.medicalHistory.fetchError')
       console.error('Failed to fetch medical history:', e)
     } finally {
-      isLoading.value = false
+      if (revision === generation) isLoading.value = false
     }
   }
 
-  async function saveMedicalHistory(): Promise<boolean> {
-    if (!patientId.value) return false
+  async function saveMedicalHistory(draft = medicalHistory.value): Promise<boolean> {
+    if (!patientId.value || isSaving.value || isLoading.value || loadError.value
+      || !can(PERMISSIONS.medicalHistory.read) || !can(PERMISSIONS.medicalHistory.write)) return false
+    const revision = generation
 
     isSaving.value = true
     error.value = null
@@ -71,16 +81,17 @@ export function useMedicalHistory(patientId: Ref<string | undefined>) {
     try {
       const response = await api.put<ApiResponse<MedicalHistory>>(
         `/api/v1/patients_clinical/patients/${patientId.value}/medical-history`,
-        medicalHistory.value,
+        draft,
         // The catch below toasts its own save-error message.
         { errorToast: false }
       )
+      if (revision !== generation) return false
       medicalHistory.value = response.data
       // Cross-module refresh signal (#274): announce on the host data bus
       // that this module's data changed, so anonymous subscribers (e.g.
       // medical_reference's patient warning chips) can refetch. No
       // payload, no consumer coupling — see ADR 0021.
-      useDataBus().publish('patients_clinical')
+      bus.publish('patients_clinical')
       toast.add({
         title: t('common.success'),
         description: t('patients.medicalHistory.saveSuccess'),
@@ -153,13 +164,12 @@ export function useMedicalHistory(patientId: Ref<string | undefined>) {
     medicalHistory.value.surgical_history[index] = entry
   }
 
-  // Watch patientId and fetch when it changes
-  watch(patientId, (newId) => {
-    if (newId) {
-      fetchMedicalHistory()
-    } else {
-      medicalHistory.value = { ...DEFAULT_MEDICAL_HISTORY }
-    }
+  watch([patientId, () => can(PERMISSIONS.medicalHistory.read)], ([newId, allowed]) => {
+    generation++
+    medicalHistory.value = newMedicalHistory()
+    loadError.value = null
+    isLoading.value = false
+    if (newId && allowed) fetchMedicalHistory()
   }, { immediate: true })
 
   return {
@@ -167,6 +177,7 @@ export function useMedicalHistory(patientId: Ref<string | undefined>) {
     isLoading,
     isSaving,
     error,
+    loadError,
     fetchMedicalHistory,
     saveMedicalHistory,
     // Allergy helpers

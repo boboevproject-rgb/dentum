@@ -64,18 +64,7 @@ watch(() => props.currentDate, () => {
   void load()
 }, { immediate: true })
 
-// Re-fetch every 30s to keep the strip reactive without adding a
-// websocket.
-let pollHandle: ReturnType<typeof setInterval> | null = null
-onMounted(() => {
-  pollHandle = setInterval(() => {
-    if (document.visibilityState === 'visible') void load()
-  }, 30_000)
-})
-onBeforeUnmount(() => {
-  if (pollHandle !== null) clearInterval(pollHandle)
-})
-
+// The parent refreshes after transitions and on its shared 30-second timer.
 // Exposed so parents can refresh after user actions (drop, transition).
 defineExpose({ refresh: load })
 

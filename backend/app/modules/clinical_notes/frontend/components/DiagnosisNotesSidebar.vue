@@ -12,6 +12,7 @@
 
 import type { RecentNoteEntry } from '~~/app/types'
 import { PERMISSIONS } from '~~/app/config/permissions'
+import { usePatientNoteFeed } from '../composables/useClinicalNotes'
 
 const props = defineProps<{
   ctx: {
@@ -30,18 +31,12 @@ const props = defineProps<{
 const { t } = useI18n()
 const { can } = usePermissions()
 const {
-  listRecentForPatient,
   createNote,
   updateNote,
   deleteNote
 } = useClinicalNotes()
 const { user } = useAuth()
 
-const PAGE_SIZE = 20
-const entries = ref<RecentNoteEntry[]>([])
-const loading = ref(false)
-const loadingMore = ref(false)
-const hasMore = ref(false)
 const composerOpen = ref(true)
 const composerRef = ref<{ reset: () => void } | null>(null)
 const editingId = ref<string | null>(null)
@@ -53,40 +48,11 @@ const canWrite = computed(() => can(PERMISSIONS.clinicalNotes.write))
 
 const composerToothNumber = computed(() => props.ctx?.selectedTooth ?? null)
 
-async function refresh() {
-  if (!props.ctx?.patientId || !canRead.value) return
-  loading.value = true
-  try {
-    // List shows every note type with its color code; only the composer
-    // is diagnosis-only.
-    const fetched = await listRecentForPatient(props.ctx.patientId, {
-      limit: PAGE_SIZE
-    })
-    entries.value = fetched
-    hasMore.value = fetched.length === PAGE_SIZE
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadMore() {
-  if (!props.ctx?.patientId || !canRead.value) return
-  if (entries.value.length === 0) return
-  loadingMore.value = true
-  try {
-    const before = entries.value[entries.value.length - 1]?.created_at
-    const fetched = await listRecentForPatient(props.ctx.patientId, {
-      limit: PAGE_SIZE,
-      before
-    })
-    entries.value.push(...fetched)
-    hasMore.value = fetched.length === PAGE_SIZE
-  } finally {
-    loadingMore.value = false
-  }
-}
+const { entries, loading, loadingMore, failed, hasMore, refresh, loadMore }
+  = usePatientNoteFeed(computed(() => props.ctx?.patientId), canRead)
 
 function startEdit(entry: RecentNoteEntry) {
+  if (saving.value || !canEditEntry(entry)) return
   editingId.value = entry.id
   composerBody.value = entry.body
   composerOpen.value = true
@@ -103,7 +69,7 @@ async function handleSubmit(payload: {
   toothNumber: number | null
   attachmentDocumentIds: string[]
 }) {
-  if (!props.ctx?.patientId) return
+  if (!props.ctx?.patientId || saving.value || !canWrite.value) return
   saving.value = true
   try {
     // The composable toasts on failure and returns null — keep the
@@ -134,11 +100,17 @@ async function handleDelete(entry: RecentNoteEntry) {
   const confirmed = window.confirm(t('clinicalNotes.confirms.delete'))
   if (!confirmed) return
   const ok = await deleteNote(entry.id)
-  if (ok) await refresh()
+  if (!ok) return
+  if (editingId.value === entry.id) {
+    editingId.value = null
+    composerOpen.value = false
+    composerBody.value = ''
+  }
+  await refresh()
 }
 
 function canEditEntry(entry: RecentNoteEntry): boolean {
-  return canWrite.value && !!entry.author?.id && entry.author.id === user.value?.id
+  return !saving.value && canWrite.value && !!entry.author?.id && entry.author.id === user.value?.id
 }
 
 // Resolve a note to the teeth it visually belongs to so hover/focus on a
@@ -163,24 +135,18 @@ function handleNoteEnter(entry: RecentNoteEntry) {
 function handleNoteLeave() {
   props.ctx?.onTeethHover?.(null)
 }
-
-watch(
-  () => props.ctx?.patientId,
-  refresh,
-  { immediate: true }
-)
 </script>
 
 <template>
   <aside
     v-if="canRead"
-    class="diagnosis-notes-sidebar h-full flex flex-col gap-3 p-3 bg-surface-muted/50 rounded-token-lg"
+    class="diagnosis-notes-sidebar flex min-w-0 flex-col gap-3 rounded-xl border border-default bg-surface p-3"
   >
     <header class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
         <UIcon
           name="i-lucide-notebook-pen"
-          class="w-5 h-5 text-info-accent shrink-0"
+          class="size-5 text-primary-accent shrink-0"
         />
         <h3 class="font-medium truncate">
           {{ t('clinicalNotes.diagnosisSidebar.title') }}
@@ -200,10 +166,12 @@ watch(
     <NoteComposer
       v-if="composerOpen && canWrite"
       ref="composerRef"
-      note-type="diagnosis"
+      :key="editingId || 'new'"
+      :note-type="editingId ? entries.find(entry => entry.id === editingId)?.note_type ?? 'diagnosis' : 'diagnosis'"
+      :hide-tooth-binding="!!editingId"
       :initial-body="composerBody"
       :tooth-number="composerToothNumber"
-      :patient-id="props.ctx?.patientId"
+      :patient-id="editingId ? undefined : props.ctx?.patientId"
       :busy="saving"
       @submit="handleSubmit"
       @cancel="composerOpen = false"
@@ -221,7 +189,7 @@ watch(
         />
       </div>
       <div
-        v-else-if="entries.length === 0"
+        v-else-if="!failed && entries.length === 0"
         class="text-center py-6 text-subtle text-sm"
       >
         {{ t('clinicalNotes.diagnosisSidebar.empty') }}
@@ -246,8 +214,14 @@ watch(
         @focusout="handleNoteLeave()"
       />
 
+      <UAlert
+        v-if="failed"
+        color="error"
+        :title="t('errors.loadFailed')"
+        :actions="[{ label: t('common.retry'), onClick: entries.length ? loadMore : refresh }]"
+      />
       <div
-        v-if="hasMore && !loading"
+        v-else-if="hasMore && !loading"
         class="flex justify-center pt-2"
       >
         <UButton

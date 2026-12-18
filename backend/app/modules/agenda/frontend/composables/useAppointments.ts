@@ -1,5 +1,7 @@
 import type { Appointment, AppointmentCreate, AppointmentStatus, AppointmentUpdate, PaginatedResponse, ApiResponse } from '~~/app/types'
 
+import { agendaWindow } from '../utils/scheduling'
+
 export function useAppointments() {
   const api = useApi()
 
@@ -8,52 +10,43 @@ export function useAppointments() {
   const isLoading = useState<boolean>('appointments:loading', () => false)
   const error = useState<string | null>('appointments:error', () => null)
 
-  // Whenever the loaded appointments change (initial fetch, navigation,
-  // mutation), refresh the "has notes" indicator for the new id set.
-  // Guarded by a single ``useState`` flag so the watcher is wired
-  // exactly once across the whole app, regardless of how many
-  // components call ``useAppointments``.
-  if (import.meta.client) {
-    const wired = useState<boolean>('appointments:notes-indicator-wired', () => false)
-    if (!wired.value) {
-      wired.value = true
-      const notesIndicator = useAppointmentNotesIndicator()
-      watch(
-        appointments,
-        (list) => {
-          notesIndicator.fetchFor(list.map(a => a.id))
-        },
-        { immediate: true }
-      )
-    }
-  }
+  const request = useState<number>('appointments:request', () => 0)
 
-  // Actions
-  async function fetchAppointments(startDate: Date, endDate: Date): Promise<Appointment[]> {
-    isLoading.value = true
-    error.value = null
-
-    try {
-      const params = new URLSearchParams({
-        start_date: startDate.toISOString(),
-        end_date: endDate.toISOString(),
-        page_size: '500'
-      })
-
-      // Callers render `error` as the #101 load-error banner.
+  async function listRange(startDate: Date, endDate: Date): Promise<Appointment[]> {
+    const params = new URLSearchParams({ ...agendaWindow(startDate, endDate), page_size: '500' })
+    const rows: Appointment[] = []
+    for (let page = 1; ; page++) {
+      params.set('page', String(page))
       const response = await api.get<PaginatedResponse<Appointment>>(
         `/api/v1/agenda/appointments?${params.toString()}`,
         { errorToast: false }
       )
+      rows.push(...response.data)
+      if (rows.length >= response.total || response.data.length < 500) break
+    }
+    return rows
+  }
 
-      appointments.value = response.data
-      return response.data
-    } catch (e) {
-      error.value = 'Failed to fetch appointments'
-      console.error('Failed to fetch appointments:', e)
+  // Responses for a previous day must never replace a newer selection.
+  async function fetchAppointments(startDate: Date, endDate: Date, background = false): Promise<Appointment[]> {
+    const ticket = ++request.value
+    if (!background) {
+      isLoading.value = true
+      error.value = null
+      appointments.value = []
+    }
+    try {
+      const rows = await listRange(startDate, endDate)
+      if (ticket === request.value) {
+        error.value = null
+        appointments.value = rows
+      }
+      return rows
+    } catch {
+      if (ticket === request.value) error.value = 'Failed to fetch appointments'
       return []
     } finally {
-      isLoading.value = false
+      if (ticket === request.value) isLoading.value = false
     }
   }
 
@@ -147,46 +140,16 @@ export function useAppointments() {
     }
   }
 
-  /**
-   * Transition an appointment through the status lifecycle. Updates the
-   * local list optimistically (``status`` + ``current_status_since``) and
-   * rolls back on failure. Returns the server's authoritative response.
-   */
-  async function transition(
-    id: string,
-    to: AppointmentStatus,
-    note?: string
-  ): Promise<Appointment> {
-    const previous = appointments.value.find(apt => apt.id === id)
-    const optimisticSince = new Date().toISOString()
-
-    if (previous) {
-      appointments.value = appointments.value.map(apt =>
-        apt.id === id
-          ? { ...apt, status: to, current_status_since: optimisticSince }
-          : apt
-      )
-    }
-
-    try {
-      // Callers catch the rethrow and toast the failed transition.
-      const response = await api.post<ApiResponse<Appointment>>(
-        `/api/v1/agenda/appointments/${id}/transitions`,
-        { to_status: to, note: note ?? null },
-        { errorToast: false }
-      )
-      appointments.value = appointments.value.map(apt =>
-        apt.id === id ? response.data : apt
-      )
-      return response.data
-    } catch (err) {
-      if (previous) {
-        appointments.value = appointments.value.map(apt =>
-          apt.id === id ? previous : apt
-        )
-      }
-      throw err
-    }
+  // Keep cards in place during a transition. Moving an optimistic card to
+  // another column unmounts its active menu and permits a second mutation.
+  async function transition(id: string, to: AppointmentStatus, note?: string): Promise<Appointment> {
+    const response = await api.post<ApiResponse<Appointment>>(
+      `/api/v1/agenda/appointments/${id}/transitions`,
+      { to_status: to, note: note ?? null },
+      { errorToast: false }
+    )
+    appointments.value = appointments.value.map(apt => apt.id === id ? response.data : apt)
+    return response.data
   }
 
   /** Mint a short-lived QR check-in token for an appointment. */
@@ -220,6 +183,7 @@ export function useAppointments() {
     isLoading: readonly(isLoading),
     error: readonly(error),
     fetchAppointments,
+    listRange,
     createAppointment,
     updateAppointment,
     cancelAppointment,

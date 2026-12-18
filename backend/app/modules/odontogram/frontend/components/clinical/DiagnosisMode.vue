@@ -8,6 +8,9 @@
  * - Contextual CTA to create/continue treatment plan
  */
 
+import { PERMISSIONS } from '~~/app/config/permissions'
+import type { PlannedTreatmentItemCreate, Treatment } from '~~/app/types'
+
 const props = defineProps<{
   patientId: string
   readonly?: boolean
@@ -19,13 +22,24 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const route = useRoute()
 
 // ============================================================================
 // Composables
 // ============================================================================
 
-const { treatments, fetchTreatments, loading: odontogramLoading } = useOdontogram()
-const { plans, fetchPatientPlans, createPlan, addItem, loading: plansLoading } = useTreatmentPlans()
+const { can } = usePermissions()
+const canPlan = computed(() => can(PERMISSIONS.treatmentPlans.read) && can(PERMISSIONS.treatmentPlans.write))
+const { plans, fetchPlans, createPlanBatch, addItem, loading: plansLoading } = useTreatmentPlans()
+const treatments = shallowRef<Treatment[]>([])
+const loading = ref(true)
+const failed = ref(false)
+
+function receiveChart(rows: Treatment[] | null, error: boolean) {
+  treatments.value = rows ?? []
+  failed.value = error
+  loading.value = rows === null && !error
+}
 
 // ============================================================================
 // State
@@ -36,9 +50,14 @@ const hoveredTeeth = ref<number[]>([])
 // Last clicked tooth — surfaced via slot ctx so a sidebar (issue #60) can
 // pre-bind its diagnosis composer to the tooth without going through the
 // odontogram itself.
-const selectedTooth = ref<number | null>(null)
-// Mobile sidebar slideover state.
-const sidebarOpen = ref(false)
+// Following a note should reveal its tooth without opening an editor.
+const linkedTooth = typeof route.query.tooth === 'string' && /^(?:[1-4][1-8]|[5-8][1-5])$/.test(route.query.tooth)
+  ? Number(route.query.tooth)
+  : null
+const selectedTooth = ref<number | null>(linkedTooth)
+const highlightedTeeth = computed(() =>
+  hoveredTeeth.value.length ? hoveredTeeth.value : selectedTooth.value ? [selectedTooth.value] : []
+)
 
 // ============================================================================
 // Computed
@@ -63,9 +82,6 @@ const draftPlans = computed(() =>
   plans.value.filter(p => p.status === 'draft')
 )
 
-// Combined loading state
-const loading = computed(() => odontogramLoading.value || plansLoading.value)
-
 // Collapsible state for conditions block
 const conditionsCollapsed = ref(false)
 const recommendation = ref<{ catalogItemId: string, diagnosisName: string, toothNumber: number } | null>(null)
@@ -80,11 +96,8 @@ const draftPlanOptions = computed(() => [
 // Lifecycle
 // ============================================================================
 
-onMounted(async () => {
-  await Promise.all([
-    fetchTreatments(props.patientId),
-    fetchPatientPlans(props.patientId)
-  ])
+onMounted(() => {
+  if (canPlan.value) fetchPlans({ patient_id: props.patientId, status: 'draft', page_size: 100 })
 })
 
 // ============================================================================
@@ -93,7 +106,6 @@ onMounted(async () => {
 
 function handleToothHover(toothNumber: number | null) {
   hoveredTeeth.value = toothNumber ? [toothNumber] : []
-  if (toothNumber) selectedTooth.value = toothNumber
 }
 
 function handleConditionHover(toothNumber: number | null) {
@@ -132,39 +144,35 @@ const sidebarCtx = computed(() => ({
   onTeethHover: handleNoteTeethHover
 }))
 
-async function handleTreatmentsChanged() {
-  await fetchTreatments(props.patientId)
-}
-
 function handleTreatmentRecommendation(value: { catalogItemId: string, diagnosisName: string, toothNumber: number }) {
+  if (!canPlan.value || props.readonly) return
   recommendation.value = value
   recommendationPlanId.value = draftPlans.value[0]?.id ?? '__new__'
 }
 
 async function confirmTreatmentRecommendation() {
-  if (!recommendation.value || applyingRecommendation.value) return
+  if (!canPlan.value || !recommendation.value || applyingRecommendation.value) return
   applyingRecommendation.value = true
+  const { catalogItemId, toothNumber, diagnosisName } = recommendation.value
+  const item: PlannedTreatmentItemCreate = {
+    create_treatment: { catalog_item_id: catalogItemId, status: 'planned', scope: 'tooth', tooth_numbers: [toothNumber] }
+  }
   try {
     let planId = recommendationPlanId.value
     if (planId === '__new__') {
-      const plan = await createPlan({
-        patient_id: props.patientId,
-        title: t('clinical.diagnosis.planFromDiagnosis', { diagnosis: recommendation.value.diagnosisName })
+      // Commit the draft and the recommended item together. A retry after
+      // validation failure must not leave a trail of empty plans.
+      const plan = await createPlanBatch({
+        plan: {
+          patient_id: props.patientId,
+          title: t('clinical.diagnosis.planFromDiagnosis', { diagnosis: diagnosisName }).slice(0, 200)
+        },
+        items: [item]
       })
       if (!plan) return
       planId = plan.id
-    }
-    const item = await addItem(planId, {
-      create_treatment: {
-        catalog_item_id: recommendation.value.catalogItemId,
-        status: 'planned',
-        scope: 'tooth',
-        tooth_numbers: [recommendation.value.toothNumber]
-      }
-    })
-    if (!item) return
+    } else if (!await addItem(planId, item)) return
     recommendation.value = null
-    await fetchPatientPlans(props.patientId)
     emit('continue-plan', planId)
   } finally {
     applyingRecommendation.value = false
@@ -178,46 +186,19 @@ async function confirmTreatmentRecommendation() {
       class="diagnosis-chart-column min-w-0"
       :aria-label="t('clinical.diagnosis.registerConditions')"
     >
-      <div
-        v-if="loading"
-        class="diagnosis-loading flex min-h-64 items-center justify-center rounded-token-lg border border-default bg-surface"
-      >
-        <UIcon
-          name="i-lucide-loader-2"
-          class="size-8 animate-spin text-primary-accent"
-        />
-      </div>
-
       <UCard
-        v-else
         class="diagnosis-chart-card min-w-0"
+        :ui="{ body: 'p-3 sm:p-4' }"
       >
-        <template #header>
-          <div class="flex min-w-0 items-center gap-3">
-            <span class="diagnosis-section-icon flex size-10 shrink-0 items-center justify-center rounded-token-md">
-              <UIcon
-                name="i-lucide-stethoscope"
-                class="size-5"
-              />
-            </span>
-            <div class="min-w-0">
-              <h3 class="text-ui font-semibold text-default">
-                {{ t('clinical.diagnosis.registerConditions') }}
-              </h3>
-              <p class="mt-0.5 text-caption text-muted">
-                {{ t('clinical.diagnosis.startDiagnosis') }}
-              </p>
-            </div>
-          </div>
-        </template>
-
         <OdontogramChart
           :patient-id="patientId"
           mode="diagnosis"
           :readonly="readonly"
-          :highlighted-teeth-prop="hoveredTeeth"
+          :highlighted-teeth-prop="highlightedTeeth"
+          :initial-tooth="linkedTooth"
           @tooth-hover="handleToothHover"
-          @treatments-changed="handleTreatmentsChanged"
+          @tooth-selected="selectedTooth = $event"
+          @chart-data="receiveChart"
           @treatment-recommendation="handleTreatmentRecommendation"
         />
       </UCard>
@@ -236,8 +217,11 @@ async function confirmTreatmentRecommendation() {
         <USkeleton class="h-36 w-full rounded-token-lg" />
       </div>
 
-      <template v-else>
-        <UCard class="diagnosis-conditions-card min-w-0">
+      <template v-else-if="!failed">
+        <UCard
+          class="diagnosis-conditions-card min-w-0"
+          :ui="{ header: 'p-3 sm:p-3', body: conditionsCollapsed ? 'hidden' : 'p-2 sm:p-3 max-h-80 overflow-auto' }"
+        >
           <template #header>
             <button
               type="button"
@@ -255,9 +239,6 @@ async function confirmTreatmentRecommendation() {
                 <span class="min-w-0">
                   <span class="block text-ui font-semibold text-default">
                     {{ t('clinical.diagnosis.registeredConditions') }}
-                  </span>
-                  <span class="block text-caption text-muted">
-                    {{ t('clinical.diagnosis.generalConditions') }}
                   </span>
                 </span>
               </span>
@@ -282,53 +263,31 @@ async function confirmTreatmentRecommendation() {
             v-if="!conditionsCollapsed"
             :conditions="conditions"
             :patient-id="patientId"
-            :highlighted-teeth="hoveredTeeth"
+            :highlighted-teeth="highlightedTeeth"
             @tooth-hover="handleConditionHover"
           />
         </UCard>
 
         <DiagnosisCTA
-          v-if="!readonly && conditions.length > 0"
+          v-if="!readonly && canPlan && !plansLoading && conditions.length > 0"
           class="diagnosis-next-step"
           :draft-plans="draftPlans"
           @create="emit('create-plan')"
           @continue="emit('continue-plan', $event)"
         />
-
-        <div class="diagnosis-notes-slot">
-          <ModuleSlot
-            name="odontogram.diagnosis.sidebar"
-            :ctx="sidebarCtx"
-          />
-        </div>
       </template>
+      <div class="diagnosis-notes-slot">
+        <ModuleSlot
+          name="odontogram.diagnosis.sidebar"
+          :ctx="sidebarCtx"
+        />
+      </div>
     </aside>
-
-    <UButton
-      class="fixed end-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-30 shadow-lg lg:bottom-4 xl:hidden"
-      icon="i-lucide-notebook-pen"
-      color="primary"
-      size="lg"
-      :aria-label="t('clinical.diagnosis.openNotes')"
-      @click="sidebarOpen = true"
-    />
-    <USlideover
-      v-model:open="sidebarOpen"
-      side="right"
-      class="xl:hidden"
-    >
-      <template #content>
-        <div class="h-full p-2">
-          <ModuleSlot
-            name="odontogram.diagnosis.sidebar"
-            :ctx="sidebarCtx"
-          />
-        </div>
-      </template>
-    </USlideover>
 
     <UModal
       :open="!!recommendation"
+      :dismissible="!applyingRecommendation"
+      :title="t('clinical.diagnosis.recommendedTreatmentTitle')"
       @update:open="(open) => { if (!open) recommendation = null }"
     >
       <template #content>
@@ -342,12 +301,14 @@ async function confirmTreatmentRecommendation() {
           <UFormField :label="t('clinical.diagnosis.planForTreatment', 'План лечения')">
             <USelect
               v-model="recommendationPlanId"
+              :disabled="applyingRecommendation || plansLoading"
+              class="w-full"
               :items="draftPlanOptions"
               value-key="value"
               label-key="label"
             />
           </UFormField>
-          <div class="flex justify-end gap-2">
+          <div class="flex flex-wrap justify-end gap-2">
             <UButton
               color="neutral"
               variant="ghost"
@@ -358,7 +319,7 @@ async function confirmTreatmentRecommendation() {
             </UButton>
             <UButton
               color="primary"
-              :loading="applyingRecommendation"
+              :loading="applyingRecommendation || plansLoading"
               @click="confirmTreatmentRecommendation"
             >
               {{ t('clinical.diagnosis.addToPlan', 'Добавить в план') }}
@@ -414,17 +375,14 @@ async function confirmTreatmentRecommendation() {
 
 .diagnosis-notes-slot {
   min-width: 0;
+  max-height: 42rem;
+  overflow-y: auto;
 }
 
 @container diagnosis-mode (min-width: 1000px) {
   .diagnosis-workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(20rem, 23rem);
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 21rem);
     gap: 1.25rem;
-  }
-
-  .diagnosis-rail {
-    position: sticky;
-    top: 6rem;
   }
 }
 </style>

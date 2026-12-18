@@ -25,6 +25,7 @@ const props = defineProps<{
   attachments?: NoteAttachment[]
   /** When true, edit/delete actions are visible. Computed by parent. */
   canEdit?: boolean
+  canOpenLinked?: boolean
   /** Highlight the card (e.g. when matching the current selected tooth). */
   highlight?: boolean
 }>()
@@ -242,18 +243,20 @@ const linkedLabel = computed(() => {
       </div>
       <div
         v-if="canEdit"
-        class="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition"
+        class="flex shrink-0 gap-1"
       >
         <UButton
           icon="i-lucide-pencil"
-          size="xs"
+          size="sm"
+          class="size-9 justify-center"
           variant="ghost"
           :aria-label="t('actions.edit')"
           @click="emit('edit')"
         />
         <UButton
           icon="i-lucide-trash-2"
-          size="xs"
+          size="sm"
+          class="size-9 justify-center"
           variant="ghost"
           color="error"
           :aria-label="t('actions.delete')"
@@ -262,7 +265,7 @@ const linkedLabel = computed(() => {
       </div>
     </header>
 
-    <div class="mt-2 text-sm whitespace-pre-wrap break-words">
+    <div class="mt-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
       {{ visibleBody }}
     </div>
 
@@ -331,13 +334,16 @@ const linkedLabel = computed(() => {
       :start-id="lightboxStartId"
     />
 
-    <button
-      v-if="linked && linked.id"
-      type="button"
-      class="absolute inset-0 rounded-token-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-      :aria-label="t('clinicalNotes.actions.openLinked')"
+    <UButton
+      v-if="canOpenLinked && linked?.id"
+      variant="link"
+      size="sm"
+      class="mt-1 px-0"
+      trailing-icon="i-lucide-arrow-right"
       @click="emit('open-linked', linked!)"
-    />
+    >
+      {{ t('clinicalNotes.actions.openLinked') }}
+    </UButton>
   </article>
 </template>
 

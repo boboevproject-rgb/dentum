@@ -31,6 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { currentClinic } = useClinicState()
 const { statusColour, statusLabel, isTerminal } = useAppointmentStatus()
 const notesIndicator = useAppointmentNotesIndicator()
 const hasNotes = computed(() => notesIndicator.has(props.appointment.id))
@@ -110,7 +111,7 @@ const timerLabel = computed(() => {
   if (apt.status === 'completed') {
     const d = new Date(apt.current_status_since)
     return t('appointments.timer.completedAt', {
-      time: d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+      time: d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', timeZone: currentClinic.value?.timezone || undefined })
     })
   }
   if (apt.status === 'cancelled') return t('appointments.timer.cancelledAt')
@@ -156,6 +157,10 @@ const cardStyle = computed(() => ({
       appointment.status === 'cancelled' ? 'line-through' : ''
     ]"
     :style="cardStyle"
+    tabindex="0"
+    role="button"
+    @keydown.enter.self.prevent="emit('click', appointment)"
+    @keydown.space.self.prevent="emit('click', appointment)"
     @click="emit('click', appointment)"
   >
     <div class="flex items-start justify-between gap-2">

@@ -15,6 +15,22 @@ import type {
   Treatment
 } from '~~/app/types'
 
+import { normalizeTreatment } from './useTreatments'
+
+// A visit may have been performed after the selected day. The history endpoint
+// includes the treatment's present status, with the timestamp of completion.
+export function treatmentAtDate(treatment: Treatment, date: string): Treatment {
+  const normalized = normalizeTreatment(treatment)
+  if (!normalized.performed_at || normalized.performed_at.split('T')[0]! <= date) return normalized
+  return {
+    ...normalized,
+    status: 'planned',
+    performed_at: null,
+    performed_by: null,
+    performed_by_name: null
+  }
+}
+
 export function useOdontogramTimeline() {
   const { can } = usePermissions()
   const api = useApi()
@@ -39,6 +55,7 @@ export function useOdontogramTimeline() {
 
   /** Loading state */
   const loading = ref(false)
+  const error = ref(false)
 
   let activePatientId: string | null = null
   let timelineRequestSequence = 0
@@ -49,6 +66,7 @@ export function useOdontogramTimeline() {
     activePatientId = patientId
     timelineRequestSequence++
     historyRequestSequence++
+    error.value = false
     timelineDates.value = []
     viewingDate.value = null
     historicalTeeth.value = []
@@ -75,6 +93,7 @@ export function useOdontogramTimeline() {
       loading.value = false
       return
     }
+    error.value = false
     loading.value = true
     try {
       const response = await api.get<ApiResponse<{
@@ -86,7 +105,10 @@ export function useOdontogramTimeline() {
       if (requestId === timelineRequestSequence) timelineDates.value = response.data.dates
     } catch (err) {
       console.error('Error fetching timeline:', err)
-      if (requestId === timelineRequestSequence) timelineDates.value = []
+      if (requestId === timelineRequestSequence) {
+        timelineDates.value = []
+        error.value = true
+      }
     } finally {
       if (requestId === timelineRequestSequence) loading.value = false
     }
@@ -96,6 +118,7 @@ export function useOdontogramTimeline() {
   async function fetchOdontogramAtDate(patientId: string, date: string): Promise<void> {
     usePatient(patientId)
     const requestId = ++historyRequestSequence
+    error.value = false
     loading.value = true
     try {
       const response = await api.get<ApiResponse<OdontogramData>>(
@@ -104,12 +127,13 @@ export function useOdontogramTimeline() {
       )
       if (requestId === historyRequestSequence) {
         historicalTeeth.value = response.data.teeth
-        historicalTreatments.value = response.data.treatments || []
+        historicalTreatments.value = (response.data.treatments || []).map(row => treatmentAtDate(row, date))
         viewingDate.value = date
       }
     } catch (err) {
       console.error('Error fetching historical odontogram:', err)
       if (requestId === historyRequestSequence) {
+        error.value = true
         toast.add({
           title: t('common.error'),
           color: 'error'
@@ -123,6 +147,7 @@ export function useOdontogramTimeline() {
   /** Return to current/live view */
   function returnToCurrentView(): void {
     historyRequestSequence++
+    error.value = false
     viewingDate.value = null
     historicalTeeth.value = []
     historicalTreatments.value = []
@@ -133,6 +158,7 @@ export function useOdontogramTimeline() {
   function reset(): void {
     timelineRequestSequence++
     historyRequestSequence++
+    error.value = false
     activePatientId = null
     timelineDates.value = []
     viewingDate.value = null
@@ -152,6 +178,7 @@ export function useOdontogramTimeline() {
     historicalTeeth,
     historicalTreatments,
     loading,
+    error,
 
     // Computed
     isViewingHistory,

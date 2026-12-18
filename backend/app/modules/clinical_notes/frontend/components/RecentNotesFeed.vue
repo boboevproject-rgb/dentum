@@ -8,30 +8,28 @@
  * receives ``ctx.patient`` from the slot host.
  */
 
-import type { NoteType, RecentNoteEntry, ClinicalNoteLinked } from '~~/app/types'
+import type { ApiResponse, Appointment, NoteType, RecentNoteEntry, ClinicalNoteLinked } from '~~/app/types'
 import { PERMISSIONS } from '~~/app/config/permissions'
+import { usePatientNoteFeed } from '../composables/useClinicalNotes'
 
 const props = defineProps<{
   ctx: { patient: { id: string } }
 }>()
 
+const api = useApi()
+const toast = useToast()
 const router = useRouter()
+const route = useRoute()
 const { t } = useI18n()
 const { can } = usePermissions()
 const { metaFor, allTypes } = useNoteTypeMeta()
 const {
-  listRecentForPatient,
   createNote,
   updateNote,
   deleteNote
 } = useClinicalNotes()
 const { user } = useAuth()
 
-const PAGE_SIZE = 20
-const entries = ref<RecentNoteEntry[]>([])
-const loading = ref(false)
-const loadingMore = ref(false)
-const hasMore = ref(false)
 const activeFilters = ref<Set<NoteType>>(new Set(allTypes()))
 
 // The six note types collapse into five user-facing chips: patient-level
@@ -56,44 +54,10 @@ const canWrite = computed(() => can(PERMISSIONS.clinicalNotes.write))
 
 const patientId = computed(() => props.ctx?.patient?.id)
 
-async function refresh() {
-  if (!patientId.value || !canRead.value) return
-  loading.value = true
-  try {
-    const types = activeFilters.value.size === allTypes().length
-      ? undefined
-      : Array.from(activeFilters.value)
-    const fetched = await listRecentForPatient(patientId.value, {
-      types,
-      limit: PAGE_SIZE
-    })
-    entries.value = fetched
-    hasMore.value = fetched.length === PAGE_SIZE
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadMore() {
-  if (!patientId.value || !canRead.value) return
-  if (entries.value.length === 0) return
-  loadingMore.value = true
-  try {
-    const before = entries.value[entries.value.length - 1]?.created_at
-    const types = activeFilters.value.size === allTypes().length
-      ? undefined
-      : Array.from(activeFilters.value)
-    const fetched = await listRecentForPatient(patientId.value, {
-      types,
-      limit: PAGE_SIZE,
-      before
-    })
-    entries.value.push(...fetched)
-    hasMore.value = fetched.length === PAGE_SIZE
-  } finally {
-    loadingMore.value = false
-  }
-}
+const { entries, loading, loadingMore, failed, hasMore, refresh, loadMore }
+  = usePatientNoteFeed(patientId, canRead, () =>
+    activeFilters.value.size === allTypes().length ? undefined : Array.from(activeFilters.value)
+  )
 
 const isAllSelected = computed(
   () => activeFilters.value.size === allTypes().length
@@ -137,6 +101,7 @@ function startNew() {
 }
 
 function startEdit(entry: RecentNoteEntry) {
+  if (saving.value || !canEditEntry(entry)) return
   editingId.value = entry.id
   composerBody.value = entry.body
   composerOpen.value = true
@@ -145,7 +110,7 @@ function startEdit(entry: RecentNoteEntry) {
 async function handleSubmit(
   payload: { body: string, toothNumber: number | null, attachmentDocumentIds: string[] }
 ) {
-  if (!patientId.value) return
+  if (!patientId.value || saving.value || !canWrite.value) return
   saving.value = true
   try {
     // Quick action only creates administrative notes — diagnosis /
@@ -176,28 +141,75 @@ async function handleDelete(entry: RecentNoteEntry) {
   const confirmed = window.confirm(t('clinicalNotes.confirms.delete'))
   if (!confirmed) return
   const ok = await deleteNote(entry.id)
-  if (ok) await refresh()
+  if (!ok) return
+  if (editingId.value === entry.id) {
+    editingId.value = null
+    composerOpen.value = false
+    composerBody.value = ''
+  }
+  await refresh()
 }
 
 function canEditEntry(entry: RecentNoteEntry): boolean {
-  return canWrite.value && !!entry.author?.id && entry.author.id === user.value?.id
+  return !saving.value && canWrite.value && !!entry.author?.id && entry.author.id === user.value?.id
 }
 
-function openLinked(linked: ClinicalNoteLinked) {
-  if (!linked.id) return
-  if (linked.kind === 'plan') {
-    router.push(`/treatment-plans/${linked.id}`)
+function canOpenLinked(linked: ClinicalNoteLinked) {
+  if (!linked?.id) return false
+  if (linked.kind === 'plan') return can(PERMISSIONS.treatmentPlans.read)
+  if (linked.kind === 'appointment') return can(PERMISSIONS.appointments.read)
+  return !!linked.tooth_number && can(PERMISSIONS.odontogram.read) && can(PERMISSIONS.odontogram.treatmentsRead)
+}
+
+let linkRequest = 0
+onScopeDispose(() => {
+  linkRequest++
+})
+
+async function openLinked(linked: ClinicalNoteLinked) {
+  if (!canOpenLinked(linked)) return
+  const request = ++linkRequest
+  if (linked.kind === 'appointment') {
+    try {
+      // The note timestamp can differ from the actual appointment day.
+      const { data } = await api.get<ApiResponse<Appointment>>(
+        `/api/v1/agenda/appointments/${linked.id}`,
+        { errorToast: false }
+      )
+      if (request !== linkRequest) return
+      if (data.patient_id !== patientId.value || data.id !== linked.id) {
+        toast.add({ title: t('appointments.schedule.notFound'), color: 'warning' })
+        return
+      }
+      await router.push({
+        path: '/appointments',
+        query: { date: data.start_time.slice(0, 10), highlight: data.id, open: '1' }
+      })
+    } catch {
+      if (request === linkRequest) toast.add({ title: t('errors.loadFailed'), color: 'error' })
+    }
     return
   }
-  if (linked.kind === 'treatment' || linked.kind === 'patient') {
-    router.push({
-      path: `/patients/${patientId.value}`,
-      query: { tab: 'clinical', clinicalMode: 'diagnosis', tooth: linked.tooth_number ?? undefined }
-    })
-  }
+  const mode = linked.kind === 'plan' ? 'plans' : 'diagnosis'
+  router.push({
+    path: `/patients/${patientId.value}`,
+    query: {
+      tab: 'clinical', clinicalMode: mode, returnTo: route.query.returnTo,
+      planId: mode === 'plans' ? linked.id : undefined,
+      tooth: linked.tooth_number ?? undefined
+    }
+  })
 }
 
-watch(patientId, refresh, { immediate: true })
+// A header shortcut is an action, not just a hash link. The feed loads
+// asynchronously, sometimes after the browser has tried to jump to it.
+watch([() => route.query.action, canWrite], async ([action, allowed]) => {
+  if (!import.meta.client || action !== 'newNote' || !allowed) return
+  if (!composerOpen.value) startNew()
+  await nextTick()
+  document.getElementById('new-note')?.scrollIntoView({ block: 'start' })
+  router.replace({ query: { ...route.query, action: undefined }, hash: '' })
+}, { immediate: true })
 </script>
 
 <template>
@@ -250,7 +262,7 @@ watch(patientId, refresh, { immediate: true })
         </UButton>
       </div>
       <UButton
-        v-if="canWrite"
+        v-if="canWrite && !composerOpen"
         icon="i-lucide-plus"
         size="sm"
         color="primary"
@@ -275,11 +287,12 @@ watch(patientId, refresh, { immediate: true })
 
     <div v-if="composerOpen">
       <NoteComposer
+        :key="editingId || 'new'"
         :note-type="editingId
           ? (entries.find(e => e.id === editingId)?.note_type ?? 'administrative')
           : 'administrative'"
         :initial-body="composerBody"
-        :patient-id="patientId"
+        :patient-id="editingId ? undefined : patientId"
         :busy="saving"
         autofocus
         @submit="handleSubmit"
@@ -299,7 +312,7 @@ watch(patientId, refresh, { immediate: true })
     </div>
 
     <div
-      v-else-if="entries.length === 0"
+      v-else-if="!failed && entries.length === 0"
       class="text-center py-10 text-muted"
     >
       <UIcon
@@ -329,6 +342,7 @@ watch(patientId, refresh, { immediate: true })
           :created-at="entry.created_at"
           :author="entry.author"
           :linked="entry.linked"
+          :can-open-linked="canOpenLinked(entry.linked)"
           :attachments="entry.attachments"
           :can-edit="canEditEntry(entry)"
           @edit="startEdit(entry)"
@@ -338,8 +352,14 @@ watch(patientId, refresh, { immediate: true })
       </li>
     </ul>
 
+    <UAlert
+      v-if="failed"
+      color="error"
+      :title="t('errors.loadFailed')"
+      :actions="[{ label: t('common.retry'), onClick: entries.length ? loadMore : refresh }]"
+    />
     <div
-      v-if="hasMore && !loading"
+      v-else-if="hasMore && !loading"
       class="flex justify-center"
     >
       <UButton

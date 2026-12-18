@@ -1,76 +1,78 @@
 import type { Appointment, PaginatedResponse } from '~~/app/types'
+import { clinicToday, parseDateOnly } from '~~/app/utils/wallClock'
+import { addDays, agendaWindow } from '../utils/scheduling'
 
-/**
- * Shared state for agenda widgets on the home dashboard. Today's and
- * tomorrow's appointments are fetched once per range and reused across
- * the KPI tiles, timeline strip and unconfirmed panel.
+/** One request owner per dashboard section, local to its mounted lifetime.
+ * Refresh after a return to the dashboard and whenever the clinic date changes.
+ * A late page from a previous day must never overwrite the current queue.
  */
-export function useHomeAgenda() {
+export function useHomeAgenda(tomorrow = false) {
   const api = useApi()
+  const { currentClinic, isLoading: clinicLoading, fetchClinic } = useClinic()
+  const rows = ref<Appointment[]>([])
+  const loading = ref(true)
+  const failed = ref(false)
+  let request: AbortController | undefined
+  let displayedDay = ''
+  let interval: ReturnType<typeof setInterval>
 
-  const todayAppointments = useState<Appointment[]>('agenda.home:today', () => [])
-  const tomorrowUnconfirmed = useState<Appointment[]>('agenda.home:tomorrow-unconfirmed', () => [])
-  const todayLoaded = useState<boolean>('agenda.home:today-loaded', () => false)
-  const tomorrowLoaded = useState<boolean>('agenda.home:tomorrow-loaded', () => false)
-
-  function rangeFor(offsetDays: number): { start: string, end: string } {
-    const now = new Date()
-    const base = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays)
-    const start = base.toISOString()
-    const end = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 23, 59, 59).toISOString()
-    return { start, end }
-  }
-
-  async function fetchToday(): Promise<Appointment[]> {
-    const { start, end } = rangeFor(0)
-    try {
-      const res = await api.get<PaginatedResponse<Appointment>>(
-        `/api/v1/agenda/appointments?start_date=${start}&end_date=${end}&page_size=500`
-      )
-      todayAppointments.value = res.data
-    } catch {
-      todayAppointments.value = []
-    } finally {
-      todayLoaded.value = true
+  async function refresh() {
+    const clinic = currentClinic.value
+    if (!clinic) {
+      // Loading the clinic again will wake both panels via the watcher.
+      // Never query a guessed date in the browser's local time zone.
+      await fetchClinic()
+      return
     }
-    return todayAppointments.value
-  }
-
-  async function fetchTomorrowUnconfirmed(): Promise<Appointment[]> {
-    const { start, end } = rangeFor(1)
+    const date = addDays(parseDateOnly(clinicToday(clinic.timezone)), tomorrow ? 1 : 0)
+    const range = agendaWindow(date, date)
+    if (displayedDay !== range.start_date) rows.value = []
+    displayedDay = range.start_date
+    request?.abort()
+    const controller = new AbortController()
+    request = controller
+    loading.value = true
+    failed.value = false
     try {
-      const res = await api.get<PaginatedResponse<Appointment>>(
-        `/api/v1/agenda/appointments?start_date=${start}&end_date=${end}&status=scheduled&page_size=500`
-      )
-      tomorrowUnconfirmed.value = res.data
+      const visits = new Map<string, Appointment>()
+      for (let page = 1; ; page++) {
+        const res = await api.get<PaginatedResponse<Appointment>>('/api/v1/agenda/appointments', {
+          query: { ...range, page_size: 500, page, status: tomorrow ? 'scheduled' : undefined },
+          signal: controller.signal
+        })
+        if (controller.signal.aborted) return
+        for (const row of res.data) visits.set(row.id, row)
+        if (res.data.length < 500 || page * 500 >= res.total) break
+      }
+      rows.value = [...visits.values()].sort((a, b) => a.start_time.localeCompare(b.start_time))
     } catch {
-      tomorrowUnconfirmed.value = []
+      if (!controller.signal.aborted) failed.value = true
     } finally {
-      tomorrowLoaded.value = true
+      if (!controller.signal.aborted) loading.value = false
     }
-    return tomorrowUnconfirmed.value
   }
 
-  function replaceTodayAppointment(updated: Appointment): void {
-    todayAppointments.value = todayAppointments.value.map(a =>
-      a.id === updated.id ? updated : a
-    )
+  function refreshVisible() {
+    if (!document.hidden && !loading.value) refresh()
   }
-
-  function removeTomorrowUnconfirmed(id: string): void {
-    tomorrowUnconfirmed.value = tomorrowUnconfirmed.value.filter(a => a.id !== id)
-  }
-
-  return {
-    // shallowReadonly (see useAppointments): the list cannot be swapped,
-    // elements keep their `Appointment` type for child props.
-    todayAppointments: shallowReadonly(todayAppointments),
-    tomorrowUnconfirmed: shallowReadonly(tomorrowUnconfirmed),
-    todayLoaded: readonly(todayLoaded),
-    tomorrowLoaded: readonly(tomorrowLoaded),
-    fetchToday,
-    fetchTomorrowUnconfirmed,
-    replaceTodayAppointment,
-    removeTomorrowUnconfirmed
-  }
+  watch([() => currentClinic.value?.id, () => currentClinic.value?.timezone, clinicLoading], ([id, , pending]) => {
+    if (!id) {
+      request?.abort()
+      rows.value = []
+      loading.value = pending
+      failed.value = !pending
+    } else if (!pending) {
+      void refresh()
+    }
+  }, { immediate: true })
+  onMounted(() => {
+    interval = setInterval(refreshVisible, 60_000)
+    document.addEventListener('visibilitychange', refreshVisible)
+  })
+  onBeforeUnmount(() => {
+    request?.abort()
+    clearInterval(interval)
+    document.removeEventListener('visibilitychange', refreshVisible)
+  })
+  return { rows, loading, failed, refresh }
 }

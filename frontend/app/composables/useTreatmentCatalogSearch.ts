@@ -29,19 +29,20 @@ export function useTreatmentCatalogSearch() {
     }
   }
 
+  let sequence = 0
   async function search(query: string) {
-    if (!query || query.length < 2) {
-      searchResults.value = []
-      return
-    }
+    const current = ++sequence
+    isSearching.value = false
+    searchResults.value = []
+    if (!query || query.length < 2) return
     isSearching.value = true
     try {
       const results = await searchItems(query, 12)
-      searchResults.value = results as unknown as TreatmentCatalogItem[]
+      if (current === sequence) searchResults.value = results as unknown as TreatmentCatalogItem[]
     } catch {
-      searchResults.value = []
+      if (current === sequence) searchResults.value = []
     } finally {
-      isSearching.value = false
+      if (current === sequence) isSearching.value = false
     }
   }
 

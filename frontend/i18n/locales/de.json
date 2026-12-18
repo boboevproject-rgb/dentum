@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "profile": "Mein Profil",
+    "searchHint": "Mindestens zwei Zeichen eingeben",
+    "modulesError": "Klinikmodule konnten nicht geladen werden",
+    "dentist": "Zahnarzttermine",
+    "assistant": "Assistenzplan",
+    "receptionist": "Empfang",
+    "mine": "Meine Termine",
+    "clinic": "Ganze Klinik",
+    "chart": "Akte",
+    "remaining": "Anstehend",
+    "waiting": "Wartend",
+    "complete": "Abgeschlossen",
+    "noMatch": "Keine passenden Termine",
+    "visits": "Termine"
+  },
   "app": {
     "name": "Dentum",
     "tagline": "Praxisverwaltung für Zahnarztpraxen",
@@ -166,6 +182,7 @@
     "linkError": "Fehler beim Verknüpfen des Anhangs"
   },
   "patients": {
+    "restore": "Patient wiederherstellen",
     "title": "Patienten",
     "create": "Neuer Patient",
     "edit": "Patient bearbeiten",
@@ -852,6 +869,30 @@
     "tooth": "Zahn"
   },
   "appointments": {
+    "schedule": {
+      "list": "Liste",
+      "slots": "Freie Zeiten",
+      "board": "Warteliste",
+      "mine": "Meine Termine",
+      "all": "Alle Termine",
+      "allDoctors": "Alle Behandler",
+      "allRooms": "Alle Räume",
+      "clear": "Filter zurücksetzen",
+      "search": "Name oder Telefonnummer suchen",
+      "notFound": "Keine Termine für diese Filter",
+      "refresh": "Terminplan aktualisieren",
+      "selectRoom": "Raum auswählen",
+      "card": "Akte",
+      "details": "Termin",
+      "timeError": "Bitte Start und Dauer innerhalb desselben Tages wählen.",
+      "invalidPatient": "Patient konnte nicht geöffnet werden. Bitte Akte prüfen oder Patienten erneut auswählen.",
+      "conflictConfirm": "Trotz Überschneidung speichern?",
+      "end": "Endzeit",
+      "unknown": "Keine Angabe",
+      "view": "Termin anzeigen",
+      "noPermission": "Sie haben keine Berechtigung zur Terminbuchung.",
+      "checkFailed": "Verfügbarkeit konnte nicht geprüft werden. Bitte erneut versuchen."
+    },
     "title": "Terminkalender",
     "checkin": {
       "qr": "Check-in-QR",

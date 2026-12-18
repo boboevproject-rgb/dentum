@@ -15,36 +15,32 @@
 
 :root {
   /* Surfaces & text — light */
-  --color-canvas: #FBFAF8;
+  --color-canvas: #F4F7F9;
   --color-surface: #FFFFFF;
-  --color-surface-muted: #F4F2EF;
-  --color-surface-sunken: #EFEDE9;
-  --color-border-subtle: rgba(15, 17, 22, 0.06);
-  --color-border: rgba(15, 17, 22, 0.10);
-  --color-border-strong: rgba(15, 17, 22, 0.16);
-  --color-text: rgba(15, 17, 22, 0.92);
-  --color-text-muted: #615D59;
-  --color-text-subtle: #94908A;
-  --color-text-disabled: #BAB6B0;
+  --color-surface-muted: #EFF4F6;
+  --color-surface-sunken: #E7EEF2;
+  --color-border-subtle: #E9EEF2;
+  --color-border: #DCE5EA;
+  --color-border-strong: #B7C6D0;
+  --color-text: #142D3B;
+  --color-text-muted: #435B6A;
+  --color-text-subtle: #5C6F7D;
+  --color-text-disabled: #718390;
 
-  /* Primary */
-  --color-primary: #00A7EF;
-  --color-primary-hover: #0089C6;
-  --color-primary-soft: #E3F7FF;
-  --color-primary-soft-text: #00658F;
-  --color-primary-accent: #007FAF;
-  --ui-primary: #00A7EF;
-  --ui-color-primary-50: #F0FBFF;
-  --ui-color-primary-100: #E3F7FF;
-  --ui-color-primary-200: #BDEBFF;
-  --ui-color-primary-300: #8AD9FF;
-  --ui-color-primary-400: #42C2FF;
-  --ui-color-primary-500: #00A7EF;
-  --ui-color-primary-600: #0089C6;
-  --ui-color-primary-700: #006E9F;
-  --ui-color-primary-800: #075B80;
-  --ui-color-primary-900: #0B4B68;
-  --ui-color-primary-950: #073248;
+  /* Clinical teal. Nuxt UI controls and custom module surfaces share these values. */
+  --color-primary: #08786F;
+  --color-primary-hover: #065D57;
+  --color-primary-soft: #DCF4EF;
+  --color-primary-soft-text: #075F59;
+  --color-primary-accent: #08786F;
+  --ui-primary: var(--color-primary);
+  --ui-bg: var(--color-surface);
+  --ui-bg-muted: var(--color-surface-muted);
+  --ui-bg-elevated: var(--color-surface-sunken);
+  --ui-text: var(--color-text);
+  --ui-text-muted: var(--color-text-subtle);
+  --ui-border: var(--color-border);
+  --ui-radius: 0.5rem;
 
   /* Semantics — accent / soft bg / text */
   --color-success-accent: #0F9D58;
@@ -81,37 +77,25 @@
 }
 
 .dark {
-  /* Surfaces & text — dark (warm, elevation by surface colour) */
-  --color-canvas: #161513;
-  --color-surface: #1E1C19;
-  --color-surface-muted: #252320;
-  --color-surface-sunken: #121110;
-  --color-border-subtle: rgba(255, 250, 240, 0.06);
-  --color-border: rgba(255, 250, 240, 0.10);
-  --color-border-strong: rgba(255, 250, 240, 0.18);
-  --color-text: rgba(255, 250, 240, 0.92);
-  --color-text-muted: #A39E97;
-  --color-text-subtle: #787570;
-  --color-text-disabled: #525049;
+  /* Surfaces & text — dark (elevation by surface colour) */
+  --color-canvas: #0D1720;
+  --color-surface: #14222E;
+  --color-surface-muted: #1C2E3C;
+  --color-surface-sunken: #0B131A;
+  --color-border-subtle: rgba(227, 238, 245, 0.06);
+  --color-border: rgba(227, 238, 245, 0.10);
+  --color-border-strong: rgba(227, 238, 245, 0.18);
+  --color-text: rgba(227, 238, 245, 0.92);
+  --color-text-muted: #B6C8D5;
+  --color-text-subtle: #9CAFBE;
+  --color-text-disabled: #8294A2;
 
-  /* Primary — sky-400 for better punch on dark */
-  --color-primary: #42C2FF;
-  --color-primary-hover: #8AD9FF;
-  --color-primary-soft: rgba(66, 194, 255, 0.12);
-  --color-primary-soft-text: #8AD9FF;
-  --color-primary-accent: #42C2FF;
-  --ui-primary: #42C2FF;
-  --ui-color-primary-50: #F0FBFF;
-  --ui-color-primary-100: #DDF5FF;
-  --ui-color-primary-200: #BDEBFF;
-  --ui-color-primary-300: #8AD9FF;
-  --ui-color-primary-400: #42C2FF;
-  --ui-color-primary-500: #42C2FF;
-  --ui-color-primary-600: #19A8E6;
-  --ui-color-primary-700: #0089C6;
-  --ui-color-primary-800: #075B80;
-  --ui-color-primary-900: #0B4B68;
-  --ui-color-primary-950: #073248;
+  --color-primary: #55DCC7;
+  --color-primary-hover: #8CECDC;
+  --color-primary-soft: #123E40;
+  --color-primary-soft-text: #90ECE0;
+  --color-primary-accent: #55DCC7;
+  --ui-primary: var(--color-primary);
 
   /* Semantics — dark */
   --color-success-accent: #34D399;
@@ -136,12 +120,12 @@
 
 /* User-selectable brand accents. Light/dark mode remains independent. */
 :root[data-dentum-theme='mint'] {
-  --color-primary: #059669;
+  --color-primary: #047857;
   --color-primary-hover: #047857;
   --color-primary-soft: #D1FAE5;
   --color-primary-soft-text: #065F46;
   --color-primary-accent: #059669;
-  --ui-primary: #10B981;
+  --ui-primary: var(--color-primary);
   --ui-color-primary-50: #ECFDF5;
   --ui-color-primary-100: #D1FAE5;
   --ui-color-primary-200: #A7F3D0;
@@ -161,7 +145,7 @@
   --color-primary-soft: rgba(52, 211, 153, 0.12);
   --color-primary-soft-text: #A7F3D0;
   --color-primary-accent: #34D399;
-  --ui-primary: #34D399;
+  --ui-primary: var(--color-primary);
 }
 
 :root[data-dentum-theme='lavender'] {
@@ -170,7 +154,7 @@
   --color-primary-soft: #EDE9FE;
   --color-primary-soft-text: #5B21B6;
   --color-primary-accent: #7C3AED;
-  --ui-primary: #8B5CF6;
+  --ui-primary: var(--color-primary);
   --ui-color-primary-50: #F5F3FF;
   --ui-color-primary-100: #EDE9FE;
   --ui-color-primary-200: #DDD6FE;
@@ -190,16 +174,16 @@
   --color-primary-soft: rgba(167, 139, 250, 0.13);
   --color-primary-soft-text: #DDD6FE;
   --color-primary-accent: #A78BFA;
-  --ui-primary: #A78BFA;
+  --ui-primary: var(--color-primary);
 }
 
 :root[data-dentum-theme='coral'] {
-  --color-primary: #E11D48;
+  --color-primary: #BE123C;
   --color-primary-hover: #BE123C;
   --color-primary-soft: #FFE4E6;
   --color-primary-soft-text: #9F1239;
   --color-primary-accent: #E11D48;
-  --ui-primary: #F43F5E;
+  --ui-primary: var(--color-primary);
   --ui-color-primary-50: #FFF1F2;
   --ui-color-primary-100: #FFE4E6;
   --ui-color-primary-200: #FECDD3;
@@ -219,7 +203,7 @@
   --color-primary-soft: rgba(251, 113, 133, 0.13);
   --color-primary-soft-text: #FDA4AF;
   --color-primary-accent: #FB7185;
-  --ui-primary: #FB7185;
+  --ui-primary: var(--color-primary);
 }
 
 /* ============================================================================
@@ -389,19 +373,19 @@ body {
 }
 
 .dark {
-  --odontogram-outline: rgba(255, 250, 240, 0.55);
-  --odontogram-outline-light: rgba(255, 250, 240, 0.35);
+  --odontogram-outline: rgba(227, 238, 245, 0.55);
+  --odontogram-outline-light: rgba(227, 238, 245, 0.35);
   --odontogram-fill: var(--color-surface);
   --odontogram-fill-shade: var(--color-surface-sunken);
-  --odontogram-root-fill: #252320;
-  --odontogram-detail: rgba(255, 250, 240, 0.20);
+  --odontogram-root-fill: #1C2E3C;
+  --odontogram-detail: rgba(227, 238, 245, 0.20);
   --odontogram-bg: var(--color-surface-muted);
   --odontogram-gum: #BE6B78;
   --odontogram-selected: var(--color-primary);
 
   /* Periodontogram — dark variants for SEPA profile strip */
-  --perio-grid-line: rgba(255, 250, 240, 0.10);
-  --perio-grid-line-bold: rgba(255, 250, 240, 0.22);
+  --perio-grid-line: rgba(227, 238, 245, 0.10);
+  --perio-grid-line-bold: rgba(227, 238, 245, 0.22);
   --perio-pocket-band: rgba(248, 113, 113, 0.18);
   --perio-pocket-band-opacity: 1;
   --perio-gm-stroke: #38BDF8;
@@ -409,7 +393,7 @@ body {
   --perio-implant-fill: #34D399;
   --perio-cell-hover: var(--color-surface-muted);
   --perio-cell-focus-ring: var(--color-warning-accent);
-  --perio-cell-toggle-border: rgba(255, 250, 240, 0.18);
+  --perio-cell-toggle-border: rgba(227, 238, 245, 0.18);
   --perio-cell-toggle-bg: var(--color-surface-muted);
   --perio-vestibular-row: rgba(245, 158, 11, 0.10);
   --perio-palatal-row: rgba(56, 189, 248, 0.10);
@@ -458,4 +442,29 @@ body {
 :is(button, a)[data-slot="base"][class*="disabled:bg-transparent"]:is(:disabled, [aria-disabled="true"]):not(:has(.animate-spin)) {
   background-color: transparent;
   box-shadow: none;
+}
+
+
+/* Keep keyboard focus visible below the sticky workspace header. */
+html { scroll-padding-top: 5rem; }
+:where(button, [role="button"], a[href]):not(:disabled, [aria-disabled="true"]) { cursor: pointer; }
+:where(button, a[href], [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+}
+
+.workspace-nav { scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent; }
+.workspace-header :is(button, a)[data-slot="base"] {
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  justify-content: center;
+}
+@media (max-width: 767px) {
+  .workspace-header :is(button, a)[data-slot="base"],
+  .page-actions :is(button, a)[data-slot="base"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .workspace-main { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+  input:not([type="checkbox"], [type="radio"]), textarea, select { font-size: 16px; }
 }

@@ -11,6 +11,8 @@
  */
 import type { PatientExtended, PatientAlert } from '~~/app/types'
 
+import { patientAlertColor, patientAlertIcon } from '../../composables/usePatientAlerts'
+
 interface Ctx {
   patient: PatientExtended
 }
@@ -19,49 +21,29 @@ const props = defineProps<{ ctx: Ctx }>()
 
 const { t } = useI18n()
 
-const patientId = computed(() => props.ctx.patient.id)
-const { alerts, getAlertIcon, getSeverityColor } = usePatientAlerts(patientId)
-
 const importantAlerts = computed<PatientAlert[]>(() =>
-  alerts.value.filter(a => a.severity === 'critical' || a.severity === 'high')
+  props.ctx.patient.active_alerts.filter(a => a.severity === 'critical' || a.severity === 'high')
 )
 </script>
 
 <template>
-  <template
-    v-for="alert in importantAlerts"
-    :key="`${alert.type}-${alert.title}`"
+  <UTooltip
+    v-for="(alert, index) in importantAlerts"
+    :key="`${alert.type}-${alert.title}-${index}`"
+    :text="alert.details || alert.title"
   >
-    <UTooltip
-      v-if="alert.details"
-      :text="alert.details"
-    >
-      <UBadge
-        :color="getSeverityColor(alert.severity)"
-        size="xs"
-        variant="subtle"
-        class="shrink-0"
-      >
-        <UIcon
-          :name="getAlertIcon(alert.type)"
-          class="w-3 h-3 me-1 shrink-0"
-        />
-        {{ alert.title }}
-      </UBadge>
-    </UTooltip>
     <UBadge
-      v-else
-      :color="getSeverityColor(alert.severity)"
-      size="xs"
+      :color="patientAlertColor(alert.severity)"
+      size="sm"
       variant="subtle"
-      class="shrink-0"
-      :aria-label="t('patients.alerts.label')"
+      class="max-w-full whitespace-normal [overflow-wrap:anywhere]"
+      :aria-label="t('patients.alerts.label') + ' ' + alert.title"
     >
       <UIcon
-        :name="getAlertIcon(alert.type)"
-        class="w-3 h-3 me-1 shrink-0"
+        :name="patientAlertIcon(alert.type)"
+        class="size-4 shrink-0"
       />
       {{ alert.title }}
     </UBadge>
-  </template>
+  </UTooltip>
 </template>

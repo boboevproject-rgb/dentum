@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "profile": "O meu perfil",
+    "searchHint": "Introduza pelo menos dois caracteres",
+    "modulesError": "Erro ao carregar módulos",
+    "dentist": "Agenda do dentista",
+    "assistant": "Agenda do assistente",
+    "receptionist": "Receção",
+    "mine": "As minhas consultas",
+    "clinic": "Toda a clínica",
+    "chart": "Ficha",
+    "remaining": "Próximas",
+    "waiting": "Em espera",
+    "complete": "Concluídas",
+    "noMatch": "Nenhuma consulta corresponde aos filtros",
+    "visits": "Consultas"
+  },
   "app": {
     "name": "Dentum",
     "tagline": "Gestão de clínica dentária",
@@ -166,6 +182,7 @@
     "linkError": "Erro ao associar o anexo"
   },
   "patients": {
+    "restore": "Restaurar paciente",
     "title": "Pacientes",
     "create": "Novo paciente",
     "edit": "Editar paciente",
@@ -852,6 +869,30 @@
     "tooth": "Dente"
   },
   "appointments": {
+    "schedule": {
+      "list": "Lista",
+      "slots": "Horários livres",
+      "board": "Fila",
+      "mine": "As minhas consultas",
+      "all": "Todas as consultas",
+      "allDoctors": "Todos os profissionais",
+      "allRooms": "Todos os gabinetes",
+      "clear": "Limpar filtros",
+      "search": "Pesquisar por nome ou telefone",
+      "notFound": "Sem consultas para estes filtros",
+      "refresh": "Atualizar agenda",
+      "selectRoom": "Escolher gabinete",
+      "card": "Ficha",
+      "details": "Consulta",
+      "timeError": "Escolha uma hora e uma duração no mesmo dia.",
+      "invalidPatient": "Não foi possível abrir este paciente. Verifique a ficha ou selecione-o novamente.",
+      "conflictConfirm": "Guardar apesar da sobreposição?",
+      "end": "Hora de fim",
+      "unknown": "Não especificado",
+      "view": "Ver consulta",
+      "noPermission": "Não tem permissão para marcar consultas.",
+      "checkFailed": "Não foi possível verificar a disponibilidade. Tente novamente."
+    },
     "title": "Agenda",
     "checkin": {
       "qr": "QR de check-in",

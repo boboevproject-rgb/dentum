@@ -14,7 +14,7 @@ defineProps<Props>()
       long titles ("Buenas tardes, Marcos" + date) into a 6-line wrap
       next to two buttons at 375px (#203).
     -->
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+    <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
       <div class="min-w-0">
         <h1 class="text-display text-default text-pretty">
           {{ title }}
@@ -28,7 +28,7 @@ defineProps<Props>()
       </div>
       <div
         v-if="$slots.actions"
-        class="flex flex-wrap items-center gap-2 sm:shrink-0"
+        class="page-actions flex max-w-full flex-wrap items-center gap-2"
       >
         <slot name="actions" />
       </div>

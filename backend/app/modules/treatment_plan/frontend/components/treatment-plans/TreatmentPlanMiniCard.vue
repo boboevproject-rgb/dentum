@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PERMISSIONS } from '~~/app/config/permissions'
 import type { TreatmentPlan, TreatmentPlanStatus } from '~~/app/types'
 import type { UiColor } from '~~/app/config/severity'
 
@@ -9,12 +10,18 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'view': [plan: TreatmentPlan]
-  'activate': [plan: TreatmentPlan]
   'schedule': [plan: TreatmentPlan]
   'generate-budget': [plan: TreatmentPlan]
 }>()
 
 const { t } = useI18n()
+const { can } = usePermissions()
+const canGenerateBudget = computed(() =>
+  can(PERMISSIONS.treatmentPlans.write) && can(PERMISSIONS.budget.write)
+  && ['active', 'completed'].includes(props.plan.status)
+  && (!props.plan.budget_id || ['cancelled', 'rejected', 'expired'].includes(props.plan.budget?.status ?? ''))
+  && totalCount.value > 0
+)
 
 // Progress calculations
 const totalCount = computed(() => props.plan.item_count || 0)
@@ -44,7 +51,7 @@ const { format: formatCurrency } = useCurrency()
 
 <template>
   <div
-    class="plan-mini-card"
+    class="plan-mini-card min-w-0"
     :class="{ 'is-active': isActive }"
   >
     <button
@@ -136,7 +143,7 @@ const { format: formatCurrency } = useCurrency()
       <div class="flex flex-col items-stretch gap-2 pointer-events-auto">
         <div class="flex items-center gap-2 flex-wrap">
           <UButton
-            size="xs"
+            size="sm"
             variant="soft"
             color="neutral"
             @click="emit('view', plan)"
@@ -145,18 +152,8 @@ const { format: formatCurrency } = useCurrency()
           </UButton>
 
           <UButton
-            v-if="plan.status === 'draft' && totalCount > 0"
-            size="xs"
-            variant="soft"
-            color="primary"
-            @click="emit('activate', plan)"
-          >
-            {{ t('treatmentPlans.activate') }}
-          </UButton>
-
-          <UButton
-            v-if="['active', 'completed'].includes(plan.status) && (!plan.budget_id || plan.budget?.status === 'cancelled') && totalCount > 0"
-            size="xs"
+            v-if="canGenerateBudget"
+            size="sm"
             variant="soft"
             color="neutral"
             icon="i-lucide-file-plus"
@@ -166,7 +163,7 @@ const { format: formatCurrency } = useCurrency()
           </UButton>
         </div>
         <UButton
-          v-if="plan.status === 'active'"
+          v-if="plan.status === 'active' && can(PERMISSIONS.appointments.write)"
           size="lg"
           variant="solid"
           color="primary"
@@ -185,10 +182,10 @@ const { format: formatCurrency } = useCurrency()
 .plan-mini-card {
   position: relative;
   padding: var(--density-card-padding-y, 16px) var(--density-card-padding-x, 20px);
-  border-radius: 0.5rem;
-  border: 1px solid #E5E7EB;
-  background-color: white;
-  transition: all 0.2s ease;
+  border-radius: 0.875rem;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  transition: border-color 0.2s ease;
 }
 
 .plan-card-hit-area {
@@ -203,31 +200,15 @@ const { format: formatCurrency } = useCurrency()
 }
 
 .plan-card-hit-area:focus-visible {
-  outline: 3px solid #00A7EF;
+  outline: 3px solid var(--color-primary-accent);
   outline-offset: 3px;
 }
 
-:root.dark .plan-mini-card {
-  border-color: #374151;
-  background-color: #111827;
-}
-
 .plan-mini-card:hover {
-  border-color: #D1D5DB;
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-}
-
-:root.dark .plan-mini-card:hover {
-  border-color: #4B5563;
+  border-color: var(--color-primary-accent);
 }
 
 .plan-mini-card.is-active {
-  border-color: #93C5FD;
-  background-color: rgba(239, 246, 255, 0.5);
-}
-
-:root.dark .plan-mini-card.is-active {
-  border-color: #1D4ED8;
-  background-color: rgba(30, 58, 138, 0.1);
+  border-inline-start: 3px solid var(--color-primary-accent);
 }
 </style>

@@ -6,15 +6,25 @@
  * host registers a baseline (clinic info, cabinets, billing readiness),
  * modules can add more.
  *
- * Dismissal persists in localStorage by clinic id; if items regress
- * (e.g. tax ID gets cleared) and the clinic is no longer fully set up,
- * the panel re-appears next session.
+ * Dismissal updates clinic settings and requires admin.clinic.write.
  */
+import { PERMISSIONS } from '~/config/permissions'
+
 const { t } = useI18n()
+const { can } = usePermissions()
 const registry = useSettingsRegistry()
 
 const items = computed(() => registry.gettingStarted.value)
-const isVisible = computed(() => items.value.length > 0 && !registry.isOnboardingDismissed.value)
+// Clinic data and module rules arrive on the client and may resolve
+// before hydration finishes. Start with the same empty state as SSR.
+const mounted = ref(false)
+onMounted(() => {
+  mounted.value = true
+})
+const isVisible = computed(() => mounted.value
+  && can(PERMISSIONS.admin.clinicWrite)
+  && !registry.isOnboardingDismissed.value
+  && items.value.length > 0)
 
 function severityIcon(sev?: string): string {
   if (sev === 'critical') return 'i-lucide-alert-triangle'

@@ -1,13 +1,17 @@
 """Tests for odontogram timeline endpoints."""
 
 from datetime import UTC, date, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, ClinicMembership
+from app.core.utils.dates import clinic_today_for
+from app.modules.odontogram.models import OdontogramHistory, Treatment
+from app.modules.odontogram.service import OdontogramService
 
 
 @pytest.fixture
@@ -23,6 +27,7 @@ async def timeline_setup(
     clinic = Clinic(
         id=uuid4(),
         name="Timeline Test Clinic",
+        timezone="Europe/Madrid",
         tax_id="B98765432",
         address={"street": "Test St", "city": "Madrid"},
         settings={"slot_duration_min": 15},
@@ -140,7 +145,10 @@ async def test_get_timeline_multiple_dates_from_history(
 
 @pytest.mark.asyncio
 async def test_get_odontogram_at_date_returns_empty_state(
-    client: AsyncClient, auth_headers: dict[str, str], timeline_setup: dict
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    timeline_setup: dict,
+    db_session: AsyncSession,
 ) -> None:
     """Test getting odontogram at date before any modifications."""
     patient_id = timeline_setup["patient_id"]
@@ -153,9 +161,8 @@ async def test_get_odontogram_at_date_returns_empty_state(
     )
 
     # Query for date in the past (before creation)
-    # UTC: the state above was written with the server clock, so a local
-    # "yesterday" east of UTC is still today in UTC and the row shows up.
-    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    today = await clinic_today_for(db_session, UUID(timeline_setup["clinic_id"]))
+    yesterday = (today - timedelta(days=1)).isoformat()
     response = await client.get(
         f"/api/v1/odontogram/patients/{patient_id}/odontogram/at?date={yesterday}",
         headers=auth_headers,
@@ -284,3 +291,50 @@ async def test_surface_updates_tracked_in_timeline(
     assert data["total"] >= 1
     # Multiple changes tracked
     assert data["dates"][0]["change_count"] >= 3
+
+
+@pytest.mark.asyncio
+async def test_timeline_and_snapshot_use_clinic_midnight(
+    db_session: AsyncSession, timeline_setup: dict
+) -> None:
+    # Already the 19th in Dushanbe, still the 18th in Madrid.
+    await db_session.execute(text("SET LOCAL TIME ZONE 'Asia/Dushanbe'"))
+    clinic_id = UUID(timeline_setup["clinic_id"])
+    patient_id = UUID(timeline_setup["patient_id"])
+    recorded = datetime(2026, 12, 18, 20, 34, tzinfo=UTC)
+    midnight = datetime(2026, 12, 18, 23, tzinfo=UTC)
+    db_session.add(
+        Treatment(
+            clinic_id=clinic_id,
+            patient_id=patient_id,
+            clinical_type="cleaning",
+            scope="global_mouth",
+            status="performed",
+            recorded_at=recorded,
+            performed_at=midnight,
+        )
+    )
+    for number, instant in [(11, recorded), (12, midnight)]:
+        db_session.add(
+            OdontogramHistory(
+                clinic_id=clinic_id,
+                patient_id=patient_id,
+                tooth_number=number,
+                change_type="created",
+                new_condition="caries",
+                changed_at=instant,
+                changed_by=UUID(timeline_setup["user_id"]),
+            )
+        )
+    await db_session.flush()
+
+    assert await OdontogramService.get_timeline_dates(db_session, clinic_id, patient_id) == [
+        {"date": "2026-12-18", "change_count": 2},
+        {"date": "2026-12-19", "change_count": 2},
+    ]
+    snapshot = await OdontogramService.get_odontogram_at_date(
+        db_session, clinic_id, patient_id, date(2026, 12, 18)
+    )
+    assert [row["tooth_number"] for row in snapshot["teeth"]] == [11]
+    assert snapshot["treatments"][0]["status"] == "planned"
+    assert snapshot["treatments"][0]["performed_at"] is None

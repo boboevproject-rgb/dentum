@@ -1,8 +1,8 @@
 export default defineAppConfig({
   ui: {
     colors: {
-      primary: 'sky',
-      neutral: 'stone',
+      primary: 'teal',
+      neutral: 'slate',
       success: 'green',
       info: 'sky',
       warning: 'amber',
@@ -15,25 +15,13 @@ export default defineAppConfig({
         variant: 'soft'
       },
       slots: {
-        base: 'disabled:!cursor-not-allowed disabled:!bg-[#E5E7EB] disabled:!text-[#4B5563] disabled:!opacity-100 aria-disabled:!cursor-not-allowed aria-disabled:!bg-[#E5E7EB] aria-disabled:!text-[#4B5563] aria-disabled:!opacity-100 dark:disabled:!bg-[#52525B] dark:disabled:!text-[#E4E4E7] dark:aria-disabled:!bg-[#52525B] dark:aria-disabled:!text-[#E4E4E7]'
+        base: 'rounded-lg font-medium transition-colors disabled:cursor-not-allowed aria-disabled:cursor-not-allowed'
       },
-      compoundVariants: [
-        {
-          color: 'primary',
-          variant: 'soft',
-          class: '!bg-[#00A7EF] !text-white hover:!bg-[#0089C6] active:!bg-[#0089C6]'
-        },
-        {
-          color: 'primary',
-          variant: 'subtle',
-          class: '!bg-[#00A7EF] !text-white !ring-transparent hover:!bg-[#0089C6] active:!bg-[#0089C6]'
-        },
-        {
-          color: 'primary',
-          variant: 'solid',
-          class: '!bg-[#00A7EF] !text-white hover:!bg-[#0089C6] active:!bg-[#0089C6]'
-        }
-      ]
+      compoundVariants: [{
+        color: 'primary',
+        variant: 'solid',
+        class: 'bg-(--color-primary) hover:bg-(--color-primary-hover) active:bg-(--color-primary-hover) text-white dark:text-slate-950'
+      }]
     },
     badge: {
       defaultVariants: {
@@ -57,8 +45,8 @@ export default defineAppConfig({
     },
     tabs: {
       slots: {
-        list: 'bg-[var(--color-surface-muted)] !rounded-[var(--radius-md)] !p-0.5',
-        indicator: '!bg-[var(--color-surface)] !shadow-[var(--shadow-xs)] !rounded-[calc(var(--radius-md)-2px)]',
+        list: 'bg-[var(--color-surface-muted)] rounded-lg p-1',
+        indicator: 'bg-surface shadow-token-xs rounded-md',
         trigger: 'data-[state=active]:!text-default'
       },
       compoundVariants: [

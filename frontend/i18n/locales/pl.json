@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "profile": "Mój profil",
+    "searchHint": "Wpisz co najmniej dwa znaki",
+    "modulesError": "Nie udało się załadować modułów",
+    "dentist": "Grafik dentysty",
+    "assistant": "Grafik asysty",
+    "receptionist": "Recepcja",
+    "mine": "Moje wizyty",
+    "clinic": "Cała klinika",
+    "chart": "Karta",
+    "remaining": "Nadchodzące",
+    "waiting": "Oczekujący",
+    "complete": "Zakończone",
+    "noMatch": "Brak pasujących wizyt",
+    "visits": "Wizyty"
+  },
   "app": {
     "name": "Dentum",
     "tagline": "Zarządzanie gabinetem stomatologicznym",
@@ -166,6 +182,7 @@
     "linkError": "Błąd podczas dołączania załącznika"
   },
   "patients": {
+    "restore": "Przywróć pacjenta",
     "title": "Pacjenci",
     "create": "Nowy pacjent",
     "edit": "Edytuj pacjenta",
@@ -852,6 +869,30 @@
     "tooth": "Ząb"
   },
   "appointments": {
+    "schedule": {
+      "list": "Lista",
+      "slots": "Wolne terminy",
+      "board": "Kolejka",
+      "mine": "Moje wizyty",
+      "all": "Wszystkie wizyty",
+      "allDoctors": "Wszyscy specjaliści",
+      "allRooms": "Wszystkie gabinety",
+      "clear": "Wyczyść filtry",
+      "search": "Szukaj po nazwisku lub telefonie",
+      "notFound": "Brak wizyt pasujących do filtrów",
+      "refresh": "Odśwież grafik",
+      "selectRoom": "Wybierz gabinet",
+      "card": "Karta",
+      "details": "Wizyta",
+      "timeError": "Wybierz godzinę i czas trwania w obrębie jednego dnia.",
+      "invalidPatient": "Nie udało się otworzyć danych pacjenta. Sprawdź kartę lub wybierz pacjenta ponownie.",
+      "conflictConfirm": "Zapisać mimo nakładania się terminów?",
+      "end": "Godzina zakończenia",
+      "unknown": "Nie określono",
+      "view": "Pokaż wizytę",
+      "noPermission": "Nie masz uprawnień do umawiania wizyt.",
+      "checkFailed": "Nie udało się sprawdzić dostępności. Spróbuj ponownie."
+    },
     "title": "Terminarz",
     "checkin": {
       "qr": "Kod QR meldowania",

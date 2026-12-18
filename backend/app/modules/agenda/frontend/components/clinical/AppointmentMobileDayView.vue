@@ -19,7 +19,8 @@ import type {
 import { useFreeSlots } from '../../composables/useFreeSlots'
 import type { AvailabilityPayload } from '../../composables/useScheduleAvailability'
 import { useScheduleAvailability } from '../../composables/useScheduleAvailability'
-import { parseWallClock } from '~~/app/utils/wallClock'
+import { PERMISSIONS } from '~~/app/config/permissions'
+import { clinicNow, parseWallClock } from '~~/app/utils/wallClock'
 
 interface ProfessionalWithColor extends Professional {
   color: string
@@ -44,9 +45,12 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 const auth = useAuth()
+const { can } = usePermissions()
+const { currentClinic } = useClinicState()
+const today = () => clinicNow(currentClinic.value?.timezone)
 const { fetch: fetchAvailability } = useScheduleAvailability()
 
-const STORAGE_PREFIX = 'agenda:mobile:'
+const STORAGE_PREFIX = `agenda:mobile:${auth.user.value?.id}:${currentClinic.value?.id}:`
 
 watch(() => props.highlightedAppointmentId, (newId) => {
   if (newId) setTimeout(() => emit('highlight-cleared'), 5000)
@@ -169,7 +173,11 @@ function isoLocalDate(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
+let version = 0
+const fetching = ref(false)
 async function refreshAvailability() {
+  const request = ++version
+  fetching.value = true
   const iso = isoLocalDate(props.currentDate)
   const params: { start: string, end: string, professional_id?: string } = {
     start: iso,
@@ -178,7 +186,10 @@ async function refreshAvailability() {
   if (resourceKind.value === 'professional' && resourceId.value) {
     params.professional_id = resourceId.value
   }
-  availability.value = await fetchAvailability(params)
+  const result = await fetchAvailability(params)
+  if (request !== version) return
+  availability.value = result
+  fetching.value = false
 }
 
 watch(
@@ -203,7 +214,7 @@ const bounds = computed<DayBounds>(() => {
     const e = parseWallClock(r.end)
     minHour = Math.min(minHour, s.getHours())
     const eh = e.getMinutes() > 0 || e.getSeconds() > 0 ? e.getHours() + 1 : e.getHours()
-    maxHour = Math.max(maxHour, eh)
+    maxHour = Math.max(maxHour, e.getDate() === s.getDate() ? eh : 24)
   }
   minHour = Math.max(0, Math.min(minHour, 23))
   maxHour = Math.max(minHour + 1, Math.min(maxHour, 24))
@@ -267,13 +278,6 @@ function formatHeaderDate(date: Date): string {
   }).format(date)
 }
 
-function countForDay(day: Date): number {
-  return props.appointments.filter((apt) => {
-    const d = parseWallClock(apt.start_time)
-    return isSameDay(d, day) && apt.status !== 'cancelled'
-  }).length
-}
-
 function shiftDay(days: number) {
   const next = new Date(props.currentDate)
   next.setDate(next.getDate() + days)
@@ -285,7 +289,7 @@ function selectDay(d: Date) {
 }
 
 function isToday(d: Date): boolean {
-  return isSameDay(d, new Date())
+  return isSameDay(d, today())
 }
 
 function createNow() {
@@ -311,7 +315,7 @@ const hasAnyEntry = computed(() => entries.value.length > 0)
         <button
           type="button"
           class="text-ui text-default capitalize px-3 py-1 rounded-token-md hover:bg-surface-muted min-h-[36px]"
-          @click="emit('date-change', new Date())"
+          @click="emit('date-change', today())"
         >
           {{ formatHeaderDate(currentDate) }}
         </button>
@@ -342,16 +346,6 @@ const hasAnyEntry = computed(() => entries.value.length > 0)
         >
           <span class="text-caption uppercase">{{ formatWeekdayShort(d) }}</span>
           <span class="text-ui tnum font-medium">{{ d.getDate() }}</span>
-          <span
-            v-if="countForDay(d) > 0"
-            class="text-[10px] leading-none px-1.5 py-0.5 rounded-full bg-[var(--color-primary)] text-white tnum"
-          >
-            {{ countForDay(d) }}
-          </span>
-          <span
-            v-else
-            class="h-[14px]"
-          />
         </button>
       </div>
 
@@ -372,7 +366,7 @@ const hasAnyEntry = computed(() => entries.value.length > 0)
     <!-- Timeline body -->
     <div class="flex-1 overflow-y-auto pb-24">
       <div
-        v-if="isLoading"
+        v-if="isLoading || fetching"
         class="p-6 flex justify-center"
       >
         <UIcon
@@ -409,6 +403,7 @@ const hasAnyEntry = computed(() => entries.value.length > 0)
           {{ t('appointments.emptyDay', 'No hay citas este día') }}
         </p>
         <UButton
+          v-if="can(PERMISSIONS.appointments.write)"
           color="primary"
           variant="soft"
           icon="i-lucide-plus"
@@ -427,16 +422,5 @@ const hasAnyEntry = computed(() => entries.value.length > 0)
         @free-slot-tap="onFreeSlotTap"
       />
     </div>
-
-    <!-- FAB: create appointment -->
-    <UButton
-      class="fixed end-4 z-30 shadow-lg"
-      :style="{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }"
-      color="primary"
-      size="lg"
-      icon="i-lucide-plus"
-      :aria-label="t('appointments.create')"
-      @click="createNow"
-    />
   </div>
 </template>

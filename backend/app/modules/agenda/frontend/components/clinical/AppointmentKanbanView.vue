@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Appointment, AppointmentStatus } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 import { parseWallClock } from '~~/app/utils/wallClock'
 import { errorDetail } from '~~/app/utils/error'
 
@@ -22,17 +23,19 @@ const props = defineProps<{
   professionals: ProfessionalWithColor[]
   currentDate: Date
   isLoading?: boolean
+  professionalFilter?: string | null
 }>()
 
 const emit = defineEmits<{
   'appointment-click': [appointment: Appointment]
-  'date-change': [date: Date]
   'professional-filter': [professionalId: string | null]
 }>()
 
 const { t, locale } = useI18n()
 const toast = useToast()
-const { fetchAppointments, transition, assignCabinet } = useAppointments()
+const { transition, assignCabinet } = useAppointments()
+const { can } = usePermissions()
+const canWrite = computed(() => can(PERMISSIONS.appointments.write))
 const completionFollowup = useCompletionFollowup()
 const { canTransition, statusColour, statusLabel } = useAppointmentStatus()
 // Manual 30-second tick — @vueuse/core is not a dependency in this repo.
@@ -41,14 +44,10 @@ const now = ref(new Date())
 // Professional pill filter: click a pill to focus the board on one pro;
 // click the same pill again to clear. Single-select (not multi) to keep
 // the strip unambiguous.
-const pillFilteredId = ref<string | null>(null)
 const stripRef = ref<{ refresh?: () => Promise<void> } | null>(null)
 
 function onPillClick(professionalId: string) {
-  pillFilteredId.value = pillFilteredId.value === professionalId
-    ? null
-    : professionalId
-  emit('professional-filter', pillFilteredId.value)
+  emit('professional-filter', props.professionalFilter === professionalId ? null : professionalId)
 }
 
 // Columns: 5 operational buckets, not 7 per-status columns. Grouping
@@ -159,13 +158,13 @@ function appointmentsForColumn(col: ColumnDef): Appointment[] {
 type CabinetState = 'free' | 'in_use' | 'inactive'
 
 const inChairByCabinet = computed(() => {
-  const grouped = new Map<string, Appointment | null>()
+  const grouped = new Map<string, Appointment[]>()
   for (const c of props.cabinets) {
-    grouped.set(c.name, null)
+    grouped.set(c.name, [])
   }
   for (const apt of dayAppointments.value) {
     if (apt.status === 'in_treatment' && apt.cabinet) {
-      grouped.set(apt.cabinet, apt)
+      grouped.set(apt.cabinet, [...(grouped.get(apt.cabinet) || []), apt])
     }
   }
   return Array.from(grouped.entries()).map(([cabName, apt]) => {
@@ -176,10 +175,10 @@ const inChairByCabinet = computed(() => {
     const isActive = (cabinet as { is_active?: boolean }).is_active !== false
     const state: CabinetState = !isActive
       ? 'inactive'
-      : apt !== null
+      : apt.length > 0
         ? 'in_use'
         : 'free'
-    return { cabinet, appointment: apt, state }
+    return { cabinet, visits: apt, state }
   })
 })
 
@@ -212,6 +211,10 @@ interface DragState {
 const drag = ref<DragState | null>(null)
 
 function onDragStart(apt: Appointment, e: DragEvent) {
+  if (!canWrite.value) {
+    e.preventDefault()
+    return
+  }
   drag.value = {
     appointmentId: apt.id,
     targetColumnId: null,
@@ -267,7 +270,13 @@ async function onDrop(col: ColumnDef, e: DragEvent, cabinetName?: string) {
   const aptId = drag.value.appointmentId
   const apt = props.appointments.find(a => a.id === aptId)
   drag.value = null
-  if (!apt) return
+  if (!apt || !canWrite.value) return
+  if (cabinetName && inChairByCabinet.value.some(entry =>
+    entry.cabinet.name === cabinetName && (entry.state === 'inactive' || entry.visits.some(a => a.id !== aptId))
+  )) {
+    toast.add({ title: t('appointments.conflict'), color: 'warning' })
+    return
+  }
 
   // Case A: moving within "in chair" — the patient is already being
   // treated, we're just physically moving them to another cabinet.
@@ -284,6 +293,12 @@ async function onDrop(col: ColumnDef, e: DragEvent, cabinetName?: string) {
     canTransition(apt.status, t)
   )
   if (!target) return
+  if ((target === 'no_show' || target === 'cancelled')
+    && !window.confirm(t(target === 'no_show' ? 'appointments.confirmNoShowMessage' : 'appointments.confirmCancelMessage'))) return
+  if (target === 'in_treatment' && !cabinetName && !apt.cabinet_id) {
+    toast.add({ title: t('appointments.cabinetAssignment.requiredForTreatment'), color: 'warning' })
+    return
+  }
 
   try {
     // When dropping on a specific cabinet inside "in chair", assign the
@@ -293,11 +308,11 @@ async function onDrop(col: ColumnDef, e: DragEvent, cabinetName?: string) {
     // decision: less confusing than an auto-unassign rollback.
     if (col.id === 'in_chair' && cabinetName && cabinetName !== apt.cabinet) {
       const cabId = cabinetIdByName(cabinetName)
-      if (cabId) await safeAssign(aptId, cabId)
+      if (!cabId || !await safeAssign(aptId, cabId)) return
     }
-    await transition(aptId, target)
+    const updated = await transition(aptId, target)
     if (target === 'completed') {
-      completionFollowup.trigger(apt)
+      completionFollowup.trigger(updated)
     }
   } catch (e) {
     toast.add({ title: t('appointments.transitionFailed'), description: errorDetail(e), color: 'error' })
@@ -307,64 +322,20 @@ async function onDrop(col: ColumnDef, e: DragEvent, cabinetName?: string) {
 async function safeAssign(aptId: string, cabinetId: string | null) {
   try {
     await assignCabinet(aptId, cabinetId)
+    return true
   } catch (e) {
     toast.add({ title: t('appointments.conflict'), description: errorDetail(e), color: 'error' })
-    throw new Error('cabinet_assign_failed')
+    return false
   }
 }
 
 // ---------------------------------------------------------------------
-// Live refresh. Polling is suspended when the tab is hidden — no point
-// hammering the API when nobody's looking. Comes back instantly on focus.
-// ---------------------------------------------------------------------
-const POLL_INTERVAL_MS = 30_000
-let pollTimer: ReturnType<typeof setInterval> | null = null
-let tickTimer: ReturnType<typeof setInterval> | null = null
-
-function startPolling() {
-  stopPolling()
-  pollTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') {
-      void refreshDay()
-    }
-  }, POLL_INTERVAL_MS)
-  // Re-evaluate column subtitles ("waiting 12 min") without refetching.
-  tickTimer = setInterval(() => {
-    now.value = new Date()
-  }, 30_000)
-}
-function stopPolling() {
-  if (pollTimer !== null) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-  if (tickTimer !== null) {
-    clearInterval(tickTimer)
-    tickTimer = null
-  }
-}
-async function refreshDay() {
-  const start = new Date(props.currentDate)
-  start.setHours(0, 0, 0, 0)
-  const end = new Date(props.currentDate)
-  end.setHours(23, 59, 59, 999)
-  await fetchAppointments(start, end)
-}
-
-function onVisibilityChange() {
-  if (document.visibilityState === 'visible') void refreshDay()
-}
-
-onMounted(() => {
-  startPolling()
-  document.addEventListener('visibilitychange', onVisibilityChange)
-})
-onBeforeUnmount(() => {
-  stopPolling()
-  document.removeEventListener('visibilitychange', onVisibilityChange)
+// The agenda page refreshes all day views on focus and every 30 seconds.
+watch(() => props.appointments, () => {
+  now.value = new Date()
+  void stripRef.value?.refresh?.()
 })
 
-// ---------------------------------------------------------------------
 // Column header counters. Show what the user cares about operationally
 // at a glance: how many are waiting, average wait time, cabinets free.
 // ---------------------------------------------------------------------
@@ -378,11 +349,11 @@ function avgWaitMinutes(): number | null {
 }
 
 function cabinetsFreeCount(): number {
-  return inChairByCabinet.value.filter(x => x.appointment === null).length
+  return inChairByCabinet.value.filter(x => x.state === 'free').length
 }
 
 function cabinetsBusyCount(): number {
-  return inChairByCabinet.value.filter(x => x.appointment !== null).length
+  return inChairByCabinet.value.filter(x => x.state === 'in_use').length
 }
 
 function headerSubtitle(col: ColumnDef): string {
@@ -402,33 +373,6 @@ function headerSubtitle(col: ColumnDef): string {
 }
 
 // ---------------------------------------------------------------------
-// Date navigation.
-// ---------------------------------------------------------------------
-function formattedDate(): string {
-  return props.currentDate.toLocaleDateString(locale.value, {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  })
-}
-
-function nextDay() {
-  const d = new Date(props.currentDate)
-  d.setDate(d.getDate() + 1)
-  emit('date-change', d)
-}
-function prevDay() {
-  const d = new Date(props.currentDate)
-  d.setDate(d.getDate() - 1)
-  emit('date-change', d)
-}
-function goToday() {
-  const d = new Date()
-  d.setHours(0, 0, 0, 0)
-  emit('date-change', d)
-}
-
 function isDropHint(col: ColumnDef, cabinetName?: string): boolean {
   return !!drag.value
     && drag.value.targetColumnId === col.id
@@ -445,43 +389,13 @@ function isInvalidHint(col: ColumnDef): boolean {
 
 <template>
   <div class="flex flex-col h-full w-full min-w-0">
-    <!-- Date nav -->
-    <div class="flex items-center justify-between mb-4 flex-shrink-0 min-w-0">
-      <div class="flex items-center gap-2">
-        <UButton
-          variant="outline"
-          color="neutral"
-          icon="i-lucide-chevron-left"
-          :aria-label="t('common.previous')"
-          @click="prevDay"
-        />
-        <UButton
-          variant="outline"
-          color="neutral"
-          @click="goToday"
-        >
-          {{ t('appointments.today') }}
-        </UButton>
-        <UButton
-          variant="outline"
-          color="neutral"
-          icon="i-lucide-chevron-right"
-          :aria-label="t('common.next')"
-          @click="nextDay"
-        />
-      </div>
-      <h2 class="text-h2 text-default capitalize truncate ms-4">
-        {{ formattedDate() }}
-      </h2>
-    </div>
-
     <!-- Professionals strip (#51): one pill per working pro today, live
          state derived from appointments + schedules. -->
     <ProfessionalsStrip
       ref="stripRef"
       :current-date="currentDate"
       :professionals="professionals"
-      :filtered-id="pillFilteredId"
+      :filtered-id="professionalFilter"
       @pill-click="onPillClick"
     />
 
@@ -524,7 +438,12 @@ function isInvalidHint(col: ColumnDef): boolean {
         >
           <!-- Header -->
           <div
+            role="button"
+            tabindex="0"
+            :aria-expanded="!collapsedColumns.has(col.id)"
             class="flex items-center justify-between px-3 py-2 border-b border-default bg-surface rounded-t-lg cursor-pointer select-none"
+            @keydown.enter.prevent="toggleCollapsed(col.id)"
+            @keydown.space.prevent="toggleCollapsed(col.id)"
             @click="toggleCollapsed(col.id)"
           >
             <div class="flex items-center gap-2 min-w-0">
@@ -571,22 +490,23 @@ function isInvalidHint(col: ColumnDef): boolean {
                   />
                   <span class="text-ui text-default truncate">{{ entry.cabinet.name }}</span>
                   <span
-                    v-if="!entry.appointment"
+                    v-if="!entry.visits.length"
                     class="ms-auto text-caption text-subtle italic"
                   >{{ entry.state === 'inactive' ? t('appointments.kanban.inactive') : t('appointments.kanban.free') }}</span>
                 </div>
                 <AppointmentCard
-                  v-if="entry.appointment"
-                  :appointment="entry.appointment"
+                  v-for="visit in entry.visits"
+                  :key="visit.id"
+                  :appointment="visit"
                   :cabinets="cabinets"
                   :professionals="professionals"
-                  draggable="true"
-                  @click="emit('appointment-click', entry.appointment as Appointment)"
-                  @dragstart="onDragStart(entry.appointment as Appointment, $event)"
+                  :draggable="canWrite"
+                  @click="emit('appointment-click', visit)"
+                  @dragstart="onDragStart(visit, $event)"
                   @dragend="onDragEnd"
                 />
                 <div
-                  v-else-if="nextForCabinet(entry.cabinet.name)"
+                  v-if="!entry.visits.length && nextForCabinet(entry.cabinet.name)"
                   class="text-caption text-subtle italic px-1"
                 >
                   {{ t('appointments.kanban.nextIn', {
@@ -605,7 +525,7 @@ function isInvalidHint(col: ColumnDef): boolean {
                 :appointment="apt"
                 :cabinets="cabinets"
                 :professionals="professionals"
-                draggable="true"
+                :draggable="canWrite"
                 @click="emit('appointment-click', apt)"
                 @dragstart="onDragStart(apt, $event)"
                 @dragend="onDragEnd"

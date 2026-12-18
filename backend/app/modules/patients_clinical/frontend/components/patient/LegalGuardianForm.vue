@@ -50,9 +50,9 @@ watch(() => props.modelValue, (newVal) => {
 // Watch local changes and emit (skip if update came from props)
 watch([hasGuardian, localGuardian], () => {
   if (isUpdatingFromProps.value) return
-  if (hasGuardian.value && localGuardian.value.name && localGuardian.value.phone) {
+  if (hasGuardian.value) {
     emit('update:modelValue', { ...localGuardian.value })
-  } else if (!hasGuardian.value) {
+  } else {
     emit('update:modelValue', null)
   }
 }, { deep: true })
@@ -105,6 +105,8 @@ function clearGuardian() {
           <template v-else>
             <UInput
               v-model="localGuardian.name"
+              required
+              maxlength="100"
               :placeholder="t('patients.legalGuardian.namePlaceholder')"
             />
           </template>
@@ -155,6 +157,8 @@ function clearGuardian() {
           <template v-else>
             <UInput
               v-model="localGuardian.phone"
+              required
+              maxlength="20"
               type="tel"
               :placeholder="t('patients.legalGuardian.phonePlaceholder')"
             />

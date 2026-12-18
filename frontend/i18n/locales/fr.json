@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "profile": "Mon profil",
+    "searchHint": "Saisissez au moins deux caractères",
+    "modulesError": "Chargement des modules impossible",
+    "dentist": "Agenda du dentiste",
+    "assistant": "Agenda de l’assistant",
+    "receptionist": "Accueil",
+    "mine": "Mes rendez-vous",
+    "clinic": "Toute la clinique",
+    "chart": "Dossier",
+    "remaining": "À venir",
+    "waiting": "En attente",
+    "complete": "Terminés",
+    "noMatch": "Aucun rendez-vous correspondant",
+    "visits": "Rendez-vous"
+  },
   "app": {
     "name": "Dentum",
     "tagline": "Gestion de clinique dentaire",
@@ -166,6 +182,7 @@
     "linkError": "Erreur lors de la liaison de la pièce jointe"
   },
   "patients": {
+    "restore": "Restaurer le patient",
     "title": "Patients",
     "create": "Nouveau patient",
     "edit": "Modifier le patient",
@@ -852,6 +869,30 @@
     "tooth": "Dent"
   },
   "appointments": {
+    "schedule": {
+      "list": "Liste",
+      "slots": "Créneaux libres",
+      "board": "File d’attente",
+      "mine": "Mes rendez-vous",
+      "all": "Tous les rendez-vous",
+      "allDoctors": "Tous les praticiens",
+      "allRooms": "Toutes les salles",
+      "clear": "Réinitialiser les filtres",
+      "search": "Rechercher par nom ou téléphone",
+      "notFound": "Aucun rendez-vous avec ces filtres",
+      "refresh": "Actualiser le planning",
+      "selectRoom": "Choisir une salle",
+      "card": "Dossier",
+      "details": "Rendez-vous",
+      "timeError": "Choisissez une heure et une durée sur la même journée.",
+      "invalidPatient": "Impossible d’ouvrir ce patient. Vérifiez le dossier ou sélectionnez à nouveau le patient.",
+      "conflictConfirm": "Enregistrer malgré le chevauchement ?",
+      "end": "Heure de fin",
+      "unknown": "Non précisé",
+      "view": "Voir le rendez-vous",
+      "noPermission": "Vous n’avez pas le droit de prendre un rendez-vous.",
+      "checkFailed": "Impossible de vérifier la disponibilité. Réessayez."
+    },
     "title": "Agenda",
     "checkin": {
       "qr": "QR d'enregistrement",

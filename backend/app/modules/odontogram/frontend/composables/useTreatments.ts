@@ -29,10 +29,10 @@ function toBackendStatus(v: TreatmentStatus | undefined): 'planned' | 'performed
 }
 
 function fromBackendStatus(v: string | undefined | null): TreatmentStatus {
-  return v === 'performed' ? 'existing' : 'planned'
+  return v === 'performed' || v === 'existing' ? 'existing' : 'planned'
 }
 
-function normalizeTreatment<T extends { status: string }>(treatment: T): T {
+export function normalizeTreatment<T extends { status: string }>(treatment: T): T {
   return { ...treatment, status: fromBackendStatus(treatment.status) }
 }
 
@@ -104,7 +104,7 @@ export function useTreatments() {
     error.value = null
     try {
       const params = new URLSearchParams()
-      if (filters?.status) params.append('status', filters.status)
+      if (filters?.status) params.append('status', toBackendStatus(filters.status)!)
       if (filters?.tooth_number) params.append('tooth_number', String(filters.tooth_number))
       if (filters?.clinical_type) params.append('clinical_type', filters.clinical_type)
       params.set('page_size', String(TREATMENTS_PAGE_SIZE))

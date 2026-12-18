@@ -9,6 +9,9 @@ import type {
 } from '~~/app/types'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { formatLocalDate, isoPartsToDateKey, parseIsoParts } from '../../utils/date'
+import { clinicToday, parseWallClock } from '~~/app/utils/wallClock'
+import { agendaDay, appointmentChanges, endTimestamp, patientChartLink, timeAfter } from '../../utils/scheduling'
+import { countAppointmentOverlaps } from '../../composables/countAppointmentOverlaps'
 import { errorMessage } from '~~/app/utils/error'
 
 const props = defineProps<{
@@ -29,18 +32,31 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:open': [value: boolean]
   'saved': [appointment: Appointment]
-  'cancelled': [appointmentId: string]
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = useToast()
 const auth = useAuth()
 const clinic = useClinic()
 const api = useApi()
 const { can } = usePermissions()
 const { isMobile } = useBreakpoint()
-const { createAppointment, updateAppointment, cancelAppointment } = useAppointments()
-const { professionals, fetchProfessionals, getProfessionalColor } = useProfessionals()
+const { createAppointment, updateAppointment, listRange } = useAppointments()
+const { isTerminal, statusLabel, statusIcon } = useAppointmentStatus()
+const { fetchFor: refreshNotes } = useAppointmentNotesIndicator()
+const edit = ref(false)
+const showDetails = computed(() => props.appointment && !edit.value)
+const canEdit = computed(() => can(PERMISSIONS.appointments.write) && (!props.appointment || !isTerminal(props.appointment.status)))
+const canSend = computed(() => can(PERMISSIONS.notifications.send))
+const initialDataLoaded = ref(false)
+const formError = ref('')
+const timeLabel = computed(() => {
+  const apt = props.appointment
+  if (!apt) return ''
+  const day = parseWallClock(apt.start_time).toLocaleDateString(locale.value, { weekday: 'long', day: 'numeric', month: 'long' })
+  return `${day} · ${apt.start_time.slice(11, 16)}–${apt.end_time.slice(11, 16)}`
+})
+const { professionals, fetchProfessionals } = useProfessionals()
 const { fetchSettings, getAutoSendStatus } = useNotificationSettings()
 const { buttonsForPatient, preferredChannel } = useClinicNotificationChannels()
 const { sendConfirmation, sendReminder, sendCancellation, isSending: isSendingNotification } = useNotificationSend()
@@ -71,33 +87,14 @@ const formData = reactive({
   cabinet: UNASSIGNED_CABINET
 })
 
-// Duration options (in minutes)
-const durationOptions = [15, 30, 45, 60, 90, 120].map(value => ({
-  value,
-  label: t('common.durationMinutes', { value })
-}))
-const validDurations = durationOptions.map(d => d.value)
-
-// Edit mode check
+// Preserve the exact duration for off-grid appointments, drag selections
+// and clinic-specific slots. Treatment prices convey no timing information.
+const initialDuration = ref(30)
+const durationOptions = computed(() => [...new Set([15, 30, 45, 60, 90, 120, initialDuration.value])]
+  .sort((a, b) => a - b)
+  .map(value => ({ value, label: t('common.durationMinutes', { value }) })))
+const endTimeLabel = computed(() => timeAfter(formData.startTime, formData.duration))
 const isEditMode = computed(() => !!props.appointment)
-
-// Auto-update duration based on selected treatments.
-// Gated by initialDataLoaded so the initial edit-mode population (which sets
-// selectedTreatments) does NOT overwrite the duration we just derived from the
-// appointment's start/end times. Only user-driven treatment changes adjust it.
-watch(selectedTreatments, (treatments) => {
-  if (!initialDataLoaded.value) return
-  const totalMinutes = treatments.reduce((acc, t) => {
-    // Get duration from catalog_item if available
-    const duration = t.catalog_item?.default_price ? 30 : 0 // Default 30 min
-    return acc + duration
-  }, 0)
-  if (totalMinutes > 0) {
-    formData.duration = validDurations.reduce((prev, curr) =>
-      Math.abs(curr - totalMinutes) < Math.abs(prev - totalMinutes) ? curr : prev
-    )
-  }
-})
 
 // Cabinet options from clinic. Leading "assign later" entry (#51) —
 // cabinets are optional at booking and decided at check-in.
@@ -108,7 +105,7 @@ const cabinetOptions = computed(() => {
   }
   return [
     assignLater,
-    ...clinic.cabinets.value.map(cab => ({
+    ...clinic.cabinets.value.filter(cab => cab.is_active !== false || cab.name === props.appointment?.cabinet).map(cab => ({
       value: cab.name,
       label: cab.name
     }))
@@ -119,8 +116,7 @@ const cabinetOptions = computed(() => {
 const professionalOptions = computed(() => {
   return professionals.value.map(prof => ({
     value: prof.id,
-    label: `${prof.first_name} ${prof.last_name}`,
-    color: getProfessionalColor(prof.id)
+    label: `${prof.first_name} ${prof.last_name}`
   }))
 })
 
@@ -145,7 +141,7 @@ async function fetchAssistants() {
 
 // Computed
 const modalTitle = computed(() =>
-  isEditMode.value ? t('appointments.edit') : t('appointments.create')
+  showDetails.value ? t('appointments.schedule.details') : isEditMode.value ? t('appointments.edit') : t('appointments.create')
 )
 
 // Send menu in edit mode — Nuxt UI v4 uses an items-prop API instead
@@ -154,7 +150,7 @@ const modalTitle = computed(() =>
 // notification types the staff can (re)send on that channel.
 const sendMenuItems = computed(() => {
   const apt = props.appointment
-  if (!apt?.id || !apt.patient_id) return []
+  if (!canSend.value || !apt?.id || !apt.patient_id || ['completed', 'no_show'].includes(apt.status)) return []
   const appointmentId = apt.id
   const patientId = apt.patient_id
   const groups: { label: string, icon: string, onSelect: () => void }[][] = []
@@ -176,7 +172,7 @@ const sendMenuItems = computed(() => {
     ]
     // Cancellation notice is only meaningful once the visit is cancelled.
     if (apt.status === 'cancelled') {
-      group.push({
+      group.splice(0, group.length, {
         label: t('appointments.sendCancellationVia', { channel: channelLabel }),
         icon: 'i-lucide-calendar-x',
         onSelect: () => { sendCancellation(appointmentId, patientId, channel) }
@@ -192,7 +188,9 @@ const hasSendMenu = computed(() => sendMenuItems.value.length > 0)
 const canSave = computed(() => {
   // Cabinet is optional (#51) — only patient + date + start time +
   // professional are required to book.
-  return selectedPatient.value && formData.date && formData.startTime && selectedProfessionalId.value
+  return Boolean(initialDataLoaded.value && canEdit.value && selectedPatient.value && agendaDay(formData.date)
+    && endTimeLabel.value && selectedProfessionalId.value
+    && !(props.appointment?.status === 'in_treatment' && formData.cabinet === UNASSIGNED_CABINET))
 })
 
 // Notification computed properties
@@ -217,136 +215,53 @@ function resetConfirmationDefault() {
   confirmationChannel.value = (preferred ?? enabled[0])?.channel ?? null
 }
 
-watch(selectedPatient, () => {
+watch(selectedPatient, (patient, previous) => {
+  if (initialDataLoaded.value && patient?.id !== previous?.id) {
+    selectedTreatments.value = []
+    formError.value = ''
+  }
   if (!isEditMode.value) resetConfirmationDefault()
 })
 
-// Check for overlapping appointments
-const overlappingAppointments = computed(() => {
-  if (!formData.date || !formData.startTime || !props.existingAppointments || props.existingAppointments.length === 0) {
-    return { sameProfessional: [], sameCabinet: [] }
-  }
-
-  // Parse form time as minutes from midnight for comparison
-  const formTimeParts = formData.startTime.split(':').map(Number)
-  const formStartMinutes = (formTimeParts[0] ?? 0) * 60 + (formTimeParts[1] ?? 0)
-  const formEndMinutes = formStartMinutes + formData.duration
-
-  const sameProfessional: Appointment[] = []
-  const sameCabinet: Appointment[] = []
-
-  for (const apt of props.existingAppointments) {
-    // Skip the current appointment being edited
-    if (props.appointment && apt.id === props.appointment.id) continue
-    // Skip cancelled appointments
-    if (apt.status === 'cancelled') continue
-
-    // Check if same date (compare date strings directly)
-    const aptDate = apt.start_time.split('T')[0]
-    if (aptDate !== formData.date) continue
-
-    // Parse appointment times as minutes from midnight
-    const aptStartTime = apt.start_time.split('T')[1]?.substring(0, 5) ?? '00:00'
-    const aptEndTime = apt.end_time.split('T')[1]?.substring(0, 5) ?? '00:00'
-
-    const aptStartParts = aptStartTime.split(':').map(Number)
-    const aptEndParts = aptEndTime.split(':').map(Number)
-
-    const aptStartMinutes = (aptStartParts[0] ?? 0) * 60 + (aptStartParts[1] ?? 0)
-    const aptEndMinutes = (aptEndParts[0] ?? 0) * 60 + (aptEndParts[1] ?? 0)
-
-    // Check if times overlap
-    const overlaps = formStartMinutes < aptEndMinutes && formEndMinutes > aptStartMinutes
-
-    if (overlaps) {
-      if (apt.professional_id === selectedProfessionalId.value) {
-        sameProfessional.push(apt)
-      }
-      if (apt.cabinet === formData.cabinet) {
-        sameCabinet.push(apt)
-      }
-    }
-  }
-
-  return { sameProfessional, sameCabinet }
-})
-
-// Track initial overlaps when modal opens (to avoid warning about pre-existing overlaps)
-const initialOverlapIds = ref<{ professional: Set<string>, cabinet: Set<string> }>({
-  professional: new Set(),
-  cabinet: new Set()
-})
-// Flag to know when initial data has been loaded
-const initialDataLoaded = ref(false)
-// Track if we've already shown the overlap warning for current config
-const lastOverlapWarningKey = ref('')
-
-// Show toast when NEW overlaps are detected (not pre-existing ones)
-watch(overlappingAppointments, (overlaps) => {
-  // Only warn while the modal is open — prevents a false positive when the
-  // parent reloads `existingAppointments` right after save/close and the
-  // just-created appointment re-triggers the overlap computation.
-  if (!props.open) return
-  // Don't check until initial data is loaded
-  if (!initialDataLoaded.value) return
-
-  // Filter out overlaps that existed when modal opened
-  const newProfessionalOverlaps = overlaps.sameProfessional.filter(
-    apt => !initialOverlapIds.value.professional.has(apt.id)
-  )
-  const newCabinetOverlaps = overlaps.sameCabinet.filter(
-    apt => !initialOverlapIds.value.cabinet.has(apt.id)
-  )
-
-  const hasNewProfessionalOverlap = newProfessionalOverlaps.length > 0
-  const hasNewCabinetOverlap = newCabinetOverlaps.length > 0
-
-  if (!hasNewProfessionalOverlap && !hasNewCabinetOverlap) {
-    lastOverlapWarningKey.value = ''
-    return
-  }
-
-  // Create a key to avoid showing the same warning repeatedly
-  const warningKey = `${formData.date}-${formData.startTime}-${formData.duration}-${selectedProfessionalId.value}-${formData.cabinet}`
-
-  if (warningKey === lastOverlapWarningKey.value) return
-  lastOverlapWarningKey.value = warningKey
-
-  // Build warning message
-  const warnings: string[] = []
-  if (hasNewProfessionalOverlap) {
-    warnings.push(t('appointments.overlapProfessional', { count: newProfessionalOverlaps.length }))
-  }
-  if (hasNewCabinetOverlap) {
-    warnings.push(t('appointments.overlapCabinet', { count: newCabinetOverlaps.length }))
-  }
-
-  toast.add({
-    title: t('appointments.overlapWarning'),
-    description: warnings.join('. '),
-    color: 'warning',
-    icon: 'i-lucide-alert-triangle'
+function overlapWarning(rows: readonly Appointment[]) {
+  const overlaps = countAppointmentOverlaps(rows, {
+    appointmentId: props.appointment?.id || '',
+    date: formData.date,
+    startTime: formData.startTime,
+    endTime: endTimeLabel.value,
+    professionalId: selectedProfessionalId.value,
+    cabinet: formData.cabinet === UNASSIGNED_CABINET ? null : formData.cabinet
   })
-}, { deep: true })
+  return [
+    overlaps.sameProfessional && t('appointments.overlapProfessional', { count: overlaps.sameProfessional }),
+    overlaps.sameCabinet && t('appointments.overlapCabinet', { count: overlaps.sameCabinet })
+  ].filter(Boolean).join(' · ')
+}
 
-// Watch for initial values
-watch(() => props.open, async (isOpen) => {
-  if (!isOpen) {
-    // Disable overlap warnings while closed so reloads of existingAppointments
-    // don't trigger a late false positive.
-    initialDataLoaded.value = false
-    // Re-check the "has notes" indicator for this appointment so the
-    // sticky-note icon appears immediately after the user creates a
-    // note from the slot panel. Bounded — single id round-trip.
-    if (props.appointment?.id) {
-      useAppointmentNotesIndicator().fetchFor([props.appointment.id])
-    }
-    return
+const previewWarning = computed(() => initialDataLoaded.value && endTimeLabel.value
+  ? overlapWarning(props.existingAppointments || [])
+  : '')
+
+watch(() => props.open, (open) => {
+  edit.value = false
+  if (!open && props.appointment?.id) {
+    void refreshNotes((props.existingAppointments || [props.appointment]).map(a => a.id))
   }
-  // Reset flags when modal opens
+})
+
+// A close/reopen while loading must never let an old patient populate
+// another patient's form. Do not mount any selectors until ready.
+watch([() => props.open, edit], async ([open], _, onCleanup) => {
+  let stale = false
+  onCleanup(() => {
+    stale = true
+  })
   initialDataLoaded.value = false
-  lastOverlapWarningKey.value = ''
-  initialOverlapIds.value = { professional: new Set(), cabinet: new Set() }
+  attemptedSave.value = false
+  formError.value = ''
+  selectedPatient.value = null
+  selectedTreatments.value = []
+  if (!open || showDetails.value || !canEdit.value) return
 
   // Fetch professionals always. Notification settings only if the user
   // has permission to read them — receptionists don't, and unconditional
@@ -358,6 +273,7 @@ watch(() => props.open, async (isOpen) => {
     tasks.push(fetchSettings())
   }
   await Promise.all(tasks)
+  if (stale) return
 
   if (props.appointment) {
     // Edit mode - populate from appointment
@@ -417,20 +333,14 @@ watch(() => props.open, async (isOpen) => {
       selectedTreatments.value = []
     }
 
-    // Calculate duration from start/end time, rounded to nearest valid option
-    const start = new Date(apt.start_time)
-    const end = new Date(apt.end_time)
-    const calculatedDuration = Math.round((end.getTime() - start.getTime()) / 60000)
-    formData.duration = validDurations.reduce((prev, curr) =>
-      Math.abs(curr - calculatedDuration) < Math.abs(prev - calculatedDuration) ? curr : prev
-    )
+    formData.duration = Math.round((Date.parse(apt.end_time) - Date.parse(apt.start_time)) / 60000)
   } else {
     // Create mode - use initial values
     selectedAssistantId.value = UNASSIGNED_ASSISTANT
     if (props.initialDate) {
       formData.date = formatLocalDate(props.initialDate)
     } else {
-      formData.date = formatLocalDate(new Date())
+      formData.date = clinicToday(clinic.currentClinic.value?.timezone)
     }
 
     if (props.initialTime) {
@@ -457,8 +367,11 @@ watch(() => props.open, async (isOpen) => {
     if (props.initialPatientId) {
       try {
         const response = await api.get<{ data: Patient }>(`/api/v1/patients/${props.initialPatientId}`)
+        if (stale) return
         selectedPatient.value = response.data
       } catch {
+        if (stale) return
+        formError.value = t('appointments.schedule.invalidPatient')
         selectedPatient.value = null
       }
     } else {
@@ -470,10 +383,7 @@ watch(() => props.open, async (isOpen) => {
       const startMin = (startParts[0] ?? 9) * 60 + (startParts[1] ?? 0)
       const endMin = (endParts[0] ?? 9) * 60 + (endParts[1] ?? 0)
       const draggedMinutes = endMin - startMin
-      formData.duration = draggedMinutes > 0
-        ? validDurations.reduce((prev, curr) =>
-            Math.abs(curr - draggedMinutes) < Math.abs(prev - draggedMinutes) ? curr : prev)
-        : clinic.slotDuration.value || 30
+      formData.duration = draggedMinutes > 0 ? draggedMinutes : clinic.slotDuration.value
     } else {
       formData.duration = clinic.slotDuration.value || 30
     }
@@ -492,57 +402,49 @@ watch(() => props.open, async (isOpen) => {
     resetConfirmationDefault()
   }
 
-  // Wait for next tick so overlappingAppointments computed can recalculate
+  initialDuration.value = formData.duration
   await nextTick()
-
-  // Capture initial overlaps (these existed before user made changes)
-  const currentOverlaps = overlappingAppointments.value
-  initialOverlapIds.value = {
-    professional: new Set(currentOverlaps.sameProfessional.map(apt => apt.id)),
-    cabinet: new Set(currentOverlaps.sameCabinet.map(apt => apt.id))
-  }
-
-  // Now enable overlap warnings for new overlaps only
-  initialDataLoaded.value = true
+  if (!stale) initialDataLoaded.value = true
 })
 
-// Calculate end time from start time and duration
-function calculateEndTime(): string {
-  const timeParts = formData.startTime.split(':').map(Number)
-  const startHours = timeParts[0] ?? 9
-  const startMinutes = timeParts[1] ?? 0
-
-  // Add duration in minutes
-  const totalMinutes = startHours * 60 + startMinutes + formData.duration
-  const endHours = Math.floor(totalMinutes / 60) % 24
-  const endMinutes = totalMinutes % 60
-
-  // Build end time string in same format as start time
-  const endTimeStr = `${endHours.toString().padStart(2, '0')}:${endMinutes.toString().padStart(2, '0')}`
-
-  return `${formData.date}T${endTimeStr}:00`
-}
-
 async function handleSave() {
+  if (isSubmitting.value || !initialDataLoaded.value) return
   attemptedSave.value = true
-  if (!canSave.value || !selectedPatient.value) return
-
+  if (!canSave.value || !selectedPatient.value) {
+    await nextTick()
+    document.querySelector<HTMLElement>('[data-agenda-error]')?.focus()
+    return
+  }
   isSubmitting.value = true
-  // Silence the overlap watcher: createAppointment mutates the shared
-  // appointments array, so the brand-new appointment would otherwise
-  // self-overlap with formData before the modal closes.
-  initialDataLoaded.value = false
+  formError.value = ''
 
   try {
-    // Build start_time ISO string
     const startTime = `${formData.date}T${formData.startTime}:00`
-    const endTime = calculateEndTime()
+    const endTime = endTimestamp(formData.date, endTimeLabel.value)
+    const day = agendaDay(formData.date)
+    if (!day) return
+    const apt = props.appointment
+    const slotChanged = !apt || apt.start_time.slice(0, 16) !== startTime.slice(0, 16)
+      || apt.end_time.slice(0, 16) !== endTime.slice(0, 16)
+      || apt.professional_id !== selectedProfessionalId.value
+      || (apt.cabinet ?? UNASSIGNED_CABINET) !== formData.cabinet
+    if (slotChanged) {
+      // Recheck the chosen day, including a move beyond the loaded range
+      // or a booking just made by another receptionist.
+      try {
+        const warning = overlapWarning(await listRange(day, day))
+        if (warning && !window.confirm(`${warning}\n${t('appointments.schedule.conflictConfirm')}`)) return
+      } catch {
+        formError.value = t('appointments.schedule.checkFailed')
+        return
+      }
+    }
 
     // Schedules-module enforcement (UI-only). The composable is
     // 404-tolerant: if schedules is uninstalled it returns null and
     // we skip the check. Otherwise warn the user when the slot is
     // outside open hours and ask for confirmation.
-    const availability = await scheduleAvailability.fetch({
+    const availability = slotChanged && await scheduleAvailability.fetch({
       start: formData.date,
       end: formData.date,
       professional_id: selectedProfessionalId.value
@@ -603,7 +505,12 @@ async function handleSave() {
     let savedAppointment: Appointment
 
     if (isEditMode.value && props.appointment) {
-      savedAppointment = await updateAppointment(props.appointment.id, appointmentData)
+      const patch = appointmentChanges(props.appointment, appointmentData)
+      if (Object.keys(patch).length === 0) {
+        emit('update:open', false)
+        return
+      }
+      savedAppointment = await updateAppointment(props.appointment.id, patch)
       toast.add({
         title: t('common.success'),
         description: t('appointments.updated'),
@@ -619,7 +526,7 @@ async function handleSave() {
 
       // Explicit send only when auto-send is off and a channel is picked —
       // with auto-send on, the appointment.scheduled event drives it.
-      if (!autoSendEnabled.value && confirmationChannel.value) {
+      if (canSend.value && !autoSendEnabled.value && confirmationChannel.value) {
         await sendConfirmation(
           savedAppointment.id,
           savedAppointment.patient_id || '',
@@ -633,402 +540,391 @@ async function handleSave() {
   } catch (error: unknown) {
     const fetchError = error as { statusCode?: number }
 
-    if (fetchError.statusCode === 409) {
-      toast.add({
-        title: t('common.error'),
-        description: t('appointments.conflict'),
-        color: 'error'
-      })
-    } else {
-      toast.add({
-        title: t('common.error'),
-        description: errorMessage(error, t('common.serverError')),
-        color: 'error'
-      })
-    }
+    formError.value = fetchError.statusCode === 409
+      ? t('appointments.conflict')
+      : errorMessage(error, t('common.serverError'))
   } finally {
     isSubmitting.value = false
   }
 }
 
-// Cancelling an appointment is destructive (no undo endpoint) — the footer
-// button opens a confirmation first (issue #101). Mirrors the confirm step
-// AppointmentQuickActions already applies to the cancel transition.
-const showCancelConfirm = ref(false)
-
-async function handleCancel() {
-  if (!props.appointment) return
-
-  isSubmitting.value = true
-
-  try {
-    await cancelAppointment(props.appointment.id)
-    toast.add({
-      title: t('common.success'),
-      description: t('appointments.status.cancelled'),
-      color: 'success'
-    })
-    emit('cancelled', props.appointment.id)
-    emit('update:open', false)
-  } catch (e) {
-    toast.add({
-      title: t('common.error'),
-      description: errorMessage(e, t('common.serverError')),
-      color: 'error'
-    })
-  } finally {
-    isSubmitting.value = false
-    showCancelConfirm.value = false
-  }
+function handleTransition(apt: Appointment) {
+  emit('saved', apt)
+  closeModal()
 }
 
 function closeModal() {
-  emit('update:open', false)
-}
-
-function openPatientFile() {
-  if (!selectedPatient.value) return
-  const id = selectedPatient.value.id
-  closeModal()
-  navigateTo(`/patients/${id}`)
+  if (!isSubmitting.value) emit('update:open', false)
 }
 </script>
 
 <template>
   <UModal
     :open="open"
+    :title="modalTitle"
+    :description="showDetails ? timeLabel : undefined"
     :fullscreen="isMobile"
-    @update:open="$emit('update:open', $event)"
+    :dismissible="!isSubmitting"
+    :close="!isSubmitting"
+    :ui="{ content: isMobile ? '' : 'max-w-2xl', footer: 'flex flex-wrap justify-end gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]' }"
+    @update:open="v => { if (!v) closeModal() }"
   >
-    <template #content>
-      <UCard
-        :ui="{
-          root: isMobile ? 'h-full flex flex-col' : 'sm:max-w-2xl',
-          body: isMobile ? 'flex-1 min-h-0 overflow-hidden p-0' : ''
-        }"
+    <template #body>
+      <div
+        v-if="showDetails && appointment"
+        class="space-y-5"
       >
-        <template #header>
-          <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0">
-              <h2 class="text-h1 text-default truncate">
-                {{ modalTitle }}
-              </h2>
-              <div
-                v-if="selectedPatient"
-                class="flex items-center gap-2 mt-0.5 flex-wrap min-w-0"
-              >
-                <p class="text-caption text-subtle truncate min-w-0">
-                  {{ selectedPatient.first_name }} {{ selectedPatient.last_name }}
-                </p>
-                <UButton
-                  v-if="can(PERMISSIONS.patients.read)"
-                  variant="link"
-                  color="primary"
-                  size="xs"
-                  icon="i-lucide-external-link"
-                  :padded="false"
-                  :aria-label="`${t('appointments.openPatientFile')} — ${selectedPatient.first_name} ${selectedPatient.last_name}`"
-                  @click="openPatientFile"
-                >
-                  {{ t('appointments.openPatientFile') }}
-                </UButton>
-              </div>
-            </div>
-            <UButton
-              variant="ghost"
-              color="neutral"
-              icon="i-lucide-x"
-              size="sm"
-              :aria-label="t('common.close', 'Cerrar')"
-              @click="closeModal"
-            />
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-default bg-elevated/40 p-4">
+          <div class="min-w-0 space-y-1">
+            <p class="break-words text-lg font-semibold text-default">
+              {{ appointment.patient ? `${appointment.patient.last_name} ${appointment.patient.first_name}` : t('appointments.noPatient') }}
+            </p>
+            <p class="text-sm text-muted">
+              {{ appointment.patient?.phone }}
+            </p>
           </div>
-        </template>
-
-        <div
-          :class="isMobile
-            ? 'h-full overflow-y-auto px-4 py-4'
-            : 'max-h-[65vh] overflow-y-auto pe-1'"
-        >
-          <form
-            class="space-y-6"
-            novalidate
-            @submit.prevent="handleSave"
+          <UButton
+            v-if="appointment.patient_id && can(PERMISSIONS.patients.read)"
+            :to="patientChartLink(appointment)"
+            variant="outline"
+            color="neutral"
+            icon="i-lucide-folder-open"
+            @click="closeModal"
           >
-            <!-- Section 1: Paciente -->
-            <section class="space-y-3">
-              <div class="flex items-center gap-2 text-caption uppercase tracking-wide text-subtle">
-                <UIcon
-                  name="i-lucide-user"
-                  class="w-3.5 h-3.5"
-                />
-                {{ t('appointments.selectPatient') }}
-              </div>
-              <div :class="attemptedSave && !selectedPatient ? 'rounded-token-md ring-2 ring-error' : ''">
-                <PatientVisualSelector
-                  v-model="selectedPatient"
-                  in-modal
-                />
-              </div>
-              <div v-if="selectedPatient">
-                <p class="text-caption text-subtle mb-1.5">
-                  {{ t('appointments.treatments') }}
-                </p>
-                <PlannedTreatmentSelector
-                  v-model="selectedTreatments"
-                  :patient-id="selectedPatient?.id"
-                  :preselect-plan-id="!appointment ? initialPlanId : undefined"
-                />
-              </div>
-            </section>
-
-            <!-- Section 2: Cuándo (date + time + duration chips) -->
-            <section class="space-y-3">
-              <div class="flex items-center gap-2 text-caption uppercase tracking-wide text-subtle">
-                <UIcon
-                  name="i-lucide-calendar-clock"
-                  class="w-3.5 h-3.5"
-                />
-                {{ t('appointments.when', 'Cuándo') }}
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <UFormField
-                  :label="t('appointments.date')"
-                  required
-                >
-                  <DatePickerField
-                    v-model="formData.date"
-                    :size="isMobile ? 'lg' : 'md'"
-                    :invalid="attemptedSave && !formData.date"
-                  />
-                </UFormField>
-                <UFormField
-                  :label="t('appointments.startTime')"
-                  required
-                >
-                  <TimePickerField
-                    v-model="formData.startTime"
-                    :step="clinic.slotDuration.value"
-                    :size="isMobile ? 'lg' : 'md'"
-                    :invalid="attemptedSave && !formData.startTime"
-                  />
-                </UFormField>
-              </div>
-              <div>
-                <p class="text-caption text-subtle mb-1.5">
-                  {{ t('appointments.duration') }}
-                </p>
-                <div class="flex flex-wrap gap-1.5">
-                  <button
-                    v-for="d in durationOptions"
-                    :key="d.value"
-                    type="button"
-                    class="px-3 py-1.5 rounded-token-md text-sm font-medium transition-colors border"
-                    :class="formData.duration === d.value
-                      ? 'border-primary bg-primary/10 text-primary-accent'
-                      : 'border-default bg-default text-default hover:bg-elevated'"
-                    :aria-pressed="formData.duration === d.value"
-                    @click="formData.duration = d.value"
-                  >
-                    {{ d.label }}
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            <!-- Section 3: Dónde + quién (cabinet + professional) -->
-            <section class="space-y-3">
-              <div class="flex items-center gap-2 text-caption uppercase tracking-wide text-subtle">
-                <UIcon
-                  name="i-lucide-map-pin"
-                  class="w-3.5 h-3.5"
-                />
-                {{ t('appointments.whereWho', 'Gabinete y profesional') }}
-              </div>
-              <UFormField :label="t('appointments.cabinet')">
-                <USelect
-                  v-model="formData.cabinet"
-                  :items="cabinetOptions"
-                  value-key="value"
-                  label-key="label"
-                  :size="isMobile ? 'lg' : 'md'"
-                  :placeholder="t('appointments.cabinet')"
-                  icon="i-lucide-door-open"
-                />
-              </UFormField>
-
-              <UFormField
-                :label="t('appointments.professional')"
-                required
-              >
-                <div
-                  class="flex flex-wrap gap-2 rounded-token-md"
-                  :class="attemptedSave && !selectedProfessionalId ? 'ring-2 ring-error p-1' : ''"
-                  :aria-invalid="attemptedSave && !selectedProfessionalId"
-                >
-                  <button
-                    v-for="p in professionalOptions"
-                    :key="p.value"
-                    type="button"
-                    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-token-md text-sm font-medium transition-colors border"
-                    :class="selectedProfessionalId === p.value
-                      ? 'border-primary bg-primary/10 text-primary-accent'
-                      : 'border-default bg-default text-default hover:bg-elevated'"
-                    :aria-pressed="selectedProfessionalId === p.value"
-                    @click="selectedProfessionalId = p.value"
-                  >
-                    <span
-                      class="inline-block w-2.5 h-2.5 rounded-full shrink-0"
-                      :style="{ background: p.color }"
-                      aria-hidden="true"
-                    />
-                    {{ p.label }}
-                  </button>
-                </div>
-              </UFormField>
-
-              <UFormField :label="t('appointments.assistant', 'Ассистент')">
-                <USelect
-                  v-model="selectedAssistantId"
-                  :items="assistantOptions"
-                  value-key="value"
-                  label-key="label"
-                  :size="isMobile ? 'lg' : 'md'"
-                  :placeholder="t('appointments.assistant', 'Ассистент')"
-                  icon="i-lucide-user-round-plus"
-                />
-              </UFormField>
-            </section>
-
-            <!-- Section 4: Notas — slot rendered by clinical_notes when an
-                 appointment exists (edit mode). On create, the modal hides
-                 it: the appointment must be saved first so we have an id to
-                 anchor the polymorphic notes to. -->
-            <section
-              v-if="isEditMode && appointment?.id"
-              class="space-y-3"
-            >
-              <div class="flex items-center gap-2 text-caption uppercase tracking-wide text-subtle">
-                <UIcon
-                  name="i-lucide-sticky-note"
-                  class="w-3.5 h-3.5"
-                />
-                {{ t('appointments.notes') }}
-              </div>
-              <ModuleSlot
-                name="appointment.detail.notes"
-                :ctx="{ appointmentId: appointment.id, patientId: appointment.patient_id }"
-              />
-            </section>
-          </form>
+            {{ t('appointments.openPatientFile') }}
+          </UButton>
         </div>
-
-        <template #footer>
-          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div class="flex items-center gap-2 flex-wrap">
-              <UButton
-                v-if="isEditMode && appointment?.status !== 'cancelled'"
-                variant="outline"
-                color="error"
-                icon="i-lucide-x"
-                :loading="isSubmitting"
-                @click="showCancelConfirm = true"
+        <dl class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+          <div>
+            <dt class="mb-1 text-muted">
+              {{ t('appointments.status.label') }}
+            </dt>
+            <dd>
+              <UBadge
+                :icon="statusIcon(appointment.status)"
+                variant="subtle"
               >
-                {{ t('appointments.cancel') }}
-              </UButton>
-
-              <!-- Send menu in edit mode — items follow the clinic's
-                   manual channels and the patient's contact details. -->
-              <UDropdownMenu
-                v-if="isEditMode && hasSendMenu"
-                :items="sendMenuItems"
-              >
-                <UButton
-                  variant="outline"
-                  icon="i-lucide-send"
-                  :loading="isSendingNotification"
-                >
-                  {{ t('appointments.sendMessage') }}
-                </UButton>
-              </UDropdownMenu>
-            </div>
-            <div class="flex flex-col-reverse sm:flex-row sm:items-center gap-2 sm:gap-3">
-              <!-- Send-confirmation channel controls surface inline on
-                   desktop, stack above on mobile so the primary action
-                   stays at the thumb. Hidden when auto-send is on: the
-                   appointment.scheduled event drives the send. -->
-              <div
-                v-if="!isEditMode && !autoSendEnabled && selectedPatient && confirmationButtons.length"
-                class="flex items-center gap-3 flex-wrap text-sm text-muted"
-              >
-                <span>{{ t('appointments.sendConfirmationEmail') }}:</span>
-                <label
-                  v-for="btn in confirmationButtons"
-                  :key="btn.channel"
-                  class="flex items-center gap-2"
-                  :class="btn.disabled ? 'opacity-60' : 'cursor-pointer'"
-                  :title="channelDisabledReason(btn.reason)"
-                >
-                  <UCheckbox
-                    :model-value="confirmationChannel === btn.channel"
-                    :disabled="btn.disabled"
-                    @update:model-value="(v: boolean | 'indeterminate') => confirmationChannel = v === true ? btn.channel : null"
-                  />
-                  <span>{{ t(`notifications.channels.${btn.channel}`) }}</span>
-                </label>
-              </div>
-              <div class="flex flex-col-reverse sm:flex-row gap-2">
-                <UButton
-                  variant="ghost"
-                  color="neutral"
-                  @click="closeModal"
-                >
-                  {{ t('common.cancel') }}
-                </UButton>
-                <UButton
-                  color="primary"
-                  variant="solid"
-                  icon="i-lucide-calendar-plus"
-                  :loading="isSubmitting"
-                  :aria-disabled="!canSave || undefined"
-                  @click="handleSave"
-                >
-                  {{ t('common.save') }}
-                </UButton>
-              </div>
-            </div>
+                {{ statusLabel(appointment.status) }}
+              </UBadge>
+            </dd>
           </div>
-        </template>
-      </UCard>
-    </template>
-  </UModal>
-
-  <!-- Cancel-appointment confirmation (destructive, no undo endpoint) -->
-  <UModal v-model:open="showCancelConfirm">
-    <template #content>
-      <div class="p-4 space-y-4">
-        <h2 class="text-h3 text-default">
-          {{ t('appointments.cancel') }}
-        </h2>
-        <p class="text-caption text-subtle">
-          {{ t('appointments.confirmCancelMessage') }}
-        </p>
-        <div class="flex justify-end gap-2">
+          <div>
+            <dt class="mb-1 text-muted">
+              {{ t('appointments.cabinet') }}
+            </dt>
+            <dd class="font-medium">
+              {{ appointment.cabinet || t('appointments.cabinetAssignment.unassigned') }}
+            </dd>
+          </div>
+          <div>
+            <dt class="mb-1 text-muted">
+              {{ t('appointments.professional') }}
+            </dt>
+            <dd class="font-medium">
+              {{ appointment.professional?.first_name }} {{ appointment.professional?.last_name }}
+            </dd>
+          </div>
+          <div>
+            <dt class="mb-1 text-muted">
+              {{ t('appointments.assistant') }}
+            </dt>
+            <dd class="font-medium">
+              {{ appointment.assistant ? `${appointment.assistant.first_name} ${appointment.assistant.last_name}` : t('appointments.assistantUnassigned') }}
+            </dd>
+          </div>
+        </dl>
+        <section v-if="appointment.treatment_type || appointment.treatments?.length">
+          <h3 class="mb-2 font-semibold">
+            {{ t('appointments.treatments') }}
+          </h3>
+          <p v-if="appointment.treatment_type">
+            {{ appointment.treatment_type }}
+          </p>
+          <p
+            v-for="item in appointment.treatments"
+            :key="item.id"
+            class="text-sm"
+          >
+            {{ item.tooth_number }} {{ item.names?.[locale] || item.names?.en || item.internal_code }}
+          </p>
+        </section>
+        <ModuleSlot
+          v-if="can('clinical_notes.notes.read')"
+          name="appointment.detail.notes"
+          :ctx="{ appointmentId: appointment.id, patientId: appointment.patient_id }"
+        />
+        <UDropdownMenu
+          v-if="hasSendMenu"
+          :items="sendMenuItems"
+        >
           <UButton
             variant="ghost"
-            @click="showCancelConfirm = false"
+            icon="i-lucide-send"
+            :loading="isSendingNotification"
           >
-            {{ t('actions.cancel') }}
+            {{ t('appointments.sendMessage') }}
           </UButton>
-          <UButton
-            color="error"
-            :loading="isSubmitting"
-            @click="handleCancel"
-          >
-            {{ t('appointments.cancel') }}
-          </UButton>
-        </div>
+        </UDropdownMenu>
       </div>
+
+      <div
+        v-else-if="!initialDataLoaded"
+        class="grid gap-4"
+        aria-busy="true"
+      >
+        <USkeleton
+          v-for="i of 3"
+          :key="i"
+          class="h-16 w-full"
+        />
+      </div>
+
+      <fieldset
+        v-else
+        :disabled="isSubmitting"
+        class="min-w-0 space-y-5"
+      >
+        <section class="space-y-2">
+          <h3 class="font-semibold text-default">
+            {{ t('appointments.patient') }}
+          </h3>
+          <p
+            v-if="appointment?.patient"
+            class="rounded-lg bg-elevated p-3 text-sm font-medium"
+          >
+            {{ appointment.patient.last_name }} {{ appointment.patient.first_name }}
+          </p>
+          <PatientVisualSelector
+            v-else
+            v-model="selectedPatient"
+            in-modal
+          />
+          <p
+            v-if="attemptedSave && !selectedPatient"
+            role="alert"
+            tabindex="-1"
+            data-agenda-error
+            class="text-sm text-error"
+          >
+            {{ t('appointments.selectPatient') }}
+          </p>
+        </section>
+
+        <section class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <UFormField
+            :label="t('appointments.professional')"
+            required
+            class="sm:col-span-2"
+          >
+            <USelectMenu
+              v-model="selectedProfessionalId"
+              data-testid="agenda-professional"
+              :items="professionalOptions"
+              value-key="value"
+              icon="i-lucide-stethoscope"
+              :placeholder="t('appointments.selectProfessional')"
+              :aria-label="t('appointments.professional')"
+              class="w-full"
+              size="lg"
+            />
+            <p
+              v-if="!professionalOptions.length || (attemptedSave && !selectedProfessionalId)"
+              role="alert"
+              tabindex="-1"
+              data-agenda-error
+              class="mt-1 text-sm text-error"
+            >
+              {{ t(professionalOptions.length ? 'appointments.selectProfessional' : 'appointments.noProfessionals') }}
+            </p>
+          </UFormField>
+          <UFormField :label="t('appointments.cabinet')">
+            <USelect
+              v-model="formData.cabinet"
+              data-testid="agenda-room"
+              :items="cabinetOptions"
+              :aria-label="t('appointments.cabinet')"
+              icon="i-lucide-door-open"
+              size="lg"
+              class="w-full"
+            />
+            <p
+              v-if="appointment?.status === 'in_treatment' && formData.cabinet === UNASSIGNED_CABINET"
+              role="alert"
+              tabindex="-1"
+              data-agenda-error
+              class="mt-1 text-sm text-error"
+            >
+              {{ t('appointments.cabinetAssignment.requiredForTreatment') }}
+            </p>
+          </UFormField>
+          <UFormField :label="t('appointments.assistant')">
+            <USelect
+              v-model="selectedAssistantId"
+              data-testid="agenda-assistant"
+              :items="assistantOptions"
+              :aria-label="t('appointments.assistant')"
+              icon="i-lucide-user-round-plus"
+              size="lg"
+              class="w-full"
+            />
+          </UFormField>
+        </section>
+
+        <section class="space-y-3 rounded-xl bg-elevated/50 p-3 sm:p-4">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UFormField
+              :label="t('appointments.date')"
+              required
+            >
+              <DatePickerField
+                v-model="formData.date"
+                size="lg"
+                :invalid="attemptedSave && !formData.date"
+              />
+            </UFormField>
+            <UFormField
+              :label="t('appointments.startTime')"
+              required
+            >
+              <TimePickerField
+                v-model="formData.startTime"
+                data-testid="agenda-start"
+                :step="clinic.slotDuration.value"
+                size="lg"
+                :invalid="attemptedSave && !endTimeLabel"
+              />
+            </UFormField>
+          </div>
+          <div class="flex flex-wrap justify-between gap-2 text-sm">
+            <span>{{ t('appointments.duration') }}</span>
+            <span
+              v-if="endTimeLabel"
+              class="font-semibold text-primary-accent tabular-nums"
+              aria-live="polite"
+            >
+              {{ t('appointments.schedule.end') }} · {{ endTimeLabel }}
+            </span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="d in durationOptions"
+              :key="d.value"
+              type="button"
+              class="min-h-10 flex-auto rounded-lg border px-2 py-1 text-sm font-medium transition-colors"
+              :class="formData.duration === d.value
+                ? 'border-primary bg-primary/10 text-primary-accent'
+                : 'border-default bg-surface text-default hover:bg-elevated'"
+              :aria-pressed="formData.duration === d.value"
+              @click="formData.duration = d.value"
+            >
+              {{ d.label }}
+            </button>
+          </div>
+          <p
+            v-if="!endTimeLabel"
+            role="alert"
+            tabindex="-1"
+            data-agenda-error
+            class="text-sm text-error"
+          >
+            {{ t('appointments.schedule.timeError') }}
+          </p>
+          <UAlert
+            v-if="previewWarning"
+            color="warning"
+            variant="soft"
+            icon="i-lucide-triangle-alert"
+            :title="t('appointments.overlapWarning')"
+            :description="previewWarning"
+          />
+        </section>
+
+        <section
+          v-if="selectedPatient && can(PERMISSIONS.treatmentPlans.read)"
+          class="space-y-2"
+        >
+          <h3 class="text-sm font-semibold">
+            {{ t('appointments.treatments') }}
+          </h3>
+          <PlannedTreatmentSelector
+            :key="selectedPatient.id"
+            v-model="selectedTreatments"
+            :patient-id="selectedPatient.id"
+            :preselect-plan-id="!appointment && selectedPatient.id === initialPatientId ? initialPlanId : undefined"
+          />
+        </section>
+        <div
+          v-if="canSend && !isEditMode && !autoSendEnabled && selectedPatient && confirmationButtons.length"
+          class="flex flex-wrap items-center gap-3 text-sm text-muted"
+        >
+          <span>{{ t('appointments.sendConfirmationEmail') }}</span>
+          <UCheckbox
+            v-for="btn of confirmationButtons"
+            :key="btn.channel"
+            :model-value="confirmationChannel === btn.channel"
+            :disabled="btn.disabled"
+            :title="channelDisabledReason(btn.reason)"
+            :label="t(`notifications.channels.${btn.channel}`)"
+            @update:model-value="(v: boolean | 'indeterminate') => confirmationChannel = v === true ? btn.channel : null"
+          />
+        </div>
+      </fieldset>
+    </template>
+    <template #footer>
+      <template v-if="showDetails && appointment">
+        <UButton
+          v-if="canEdit"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-pencil"
+          class="me-auto min-h-10"
+          @click="edit = true"
+        >
+          {{ t('appointments.edit') }}
+        </UButton>
+        <UButton
+          v-else
+          variant="outline"
+          color="neutral"
+          @click="closeModal"
+        >
+          {{ t('common.close') }}
+        </UButton>
+        <AppointmentQuickActions
+          v-if="canEdit"
+          primary
+          :appointment="appointment"
+          @transitioned="handleTransition"
+        />
+      </template>
+      <template v-else>
+        <p
+          v-if="formError"
+          role="alert"
+          class="w-full text-sm text-error"
+        >
+          {{ formError }}
+        </p>
+        <UButton
+          variant="ghost"
+          color="neutral"
+          :disabled="isSubmitting"
+          size="lg"
+          @click="appointment ? edit = false : closeModal()"
+        >
+          {{ t('common.cancel') }}
+        </UButton>
+        <UButton
+          icon="i-lucide-check"
+          size="lg"
+          :loading="isSubmitting"
+          :disabled="!initialDataLoaded"
+          data-testid="agenda-save"
+          @click="handleSave"
+        >
+          {{ t('common.save') }}
+        </UButton>
+      </template>
     </template>
   </UModal>
 </template>

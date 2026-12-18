@@ -13,6 +13,7 @@ import type {
   ClinicalType,
   OdontogramHistoryEntry,
   Surface,
+  ToothRecord,
   ToothTreatmentView,
   Treatment,
   TreatmentCreate,
@@ -28,6 +29,9 @@ export type OdontogramMode = 'full' | 'view-only' | 'diagnosis' | 'planning'
 const props = withDefaults(defineProps<{
   patientId: string
   mode?: OdontogramMode
+  initialTooth?: number | null
+  /** A read-only snapshot, supplied by the owning history screen. */
+  snapshot?: { teeth: ToothRecord[], treatments: Treatment[] }
   /** Disable every chart mutation while keeping the current view visible. */
   readonly?: boolean
   statusFilter?: TreatmentStatus[]
@@ -53,6 +57,8 @@ const emit = defineEmits<{
   treatmentsChanged: []
   /** Emitted when user hovers over a tooth (for hover linking) */
   toothHover: [toothNumber: number | null]
+  toothSelected: [toothNumber: number | null]
+  chartData: [rows: Treatment[] | null, failed: boolean]
   /** Emitted when user hovers a chip in the globals strip. */
   globalHover: [treatmentId: string | null]
   /** Arch currently under hover (for painting the arch halo). */
@@ -72,7 +78,7 @@ const {
   error,
   fetchOdontogram,
   fetchPatientHistory,
-  getToothRecord,
+  displayTeeth,
   treatments,
   treatmentsLoading,
   treatmentsError,
@@ -81,7 +87,6 @@ const {
   performTreatment,
   deleteTreatment,
   updateTreatment,
-  getToothTreatments,
   timelineDates,
   viewingDate,
   timelineLoading,
@@ -100,7 +105,17 @@ const { treatments: catalogTreatments } = useTreatmentCatalog()
 // State
 // ============================================================================
 
-const dentitionMode = ref<'permanent' | 'deciduous'>('permanent')
+const dentitionMode = ref<'permanent' | 'deciduous'>((props.initialTooth ?? 0) > 50 ? 'deciduous' : 'permanent')
+const numberPicker = ref(false)
+function selectByNumber(number: number) {
+  numberPicker.value = false
+  nextTick(() => handleToothClick(number))
+}
+
+watch(dentitionMode, () => {
+  cancelClickToApplyMode()
+  emit('toothSelected', null)
+})
 const selectedTooth = ref<number | null>(null)
 const showSurfaceSelector = ref(false)
 const hoveredTooth = ref<number | null>(null)
@@ -136,7 +151,12 @@ const multiToothSelection = ref<{ teeth: number[], anchor: number | null }>({ te
 const showMultiToothConfirm = ref(false)
 
 // Undo stack (single entry per Treatment, whether single- or multi-tooth).
-const undoStack = ref<Array<{ treatmentId: string, type: string }>>([])
+interface ChartAction {
+  treatmentId: string
+  itemId?: string
+  planId?: string
+}
+const undoStack = ref<ChartAction[]>([])
 
 // History section
 const historyData = ref<OdontogramHistoryEntry[]>([])
@@ -155,7 +175,9 @@ const showLateral = true
 // Computed
 // ============================================================================
 
-const isReadonly = computed(() => props.readonly || props.mode === 'view-only' || isViewingHistory.value)
+const chartTeeth = computed(() => props.snapshot?.teeth ?? displayTeeth.value)
+const chartTreatments = computed(() => props.snapshot?.treatments ?? displayTreatments.value)
+const isReadonly = computed(() => !!props.snapshot || props.readonly || props.mode === 'view-only' || isViewingHistory.value)
 const loadError = computed(() => error.value || treatmentsError.value)
 const isPlanningMode = computed(() => props.mode === 'planning')
 const isDiagnosisMode = computed(() => props.mode === 'diagnosis')
@@ -193,20 +215,31 @@ const pendingTreatment = computed(() => {
 // Lifecycle
 // ============================================================================
 
+// The chart and sidebar share one result, including failures. A second
+// independent query can arrive later and erase a just-recorded diagnosis.
+watch([treatments, loadError, treatmentsLoading, loading], () => {
+  if (!isDiagnosisMode.value) return
+  const pending = treatmentsLoading.value || loading.value
+  emit('chartData', pending || loadError.value ? null : treatments.value, !!loadError.value)
+}, { deep: true })
+
 async function loadAll(patientId: string) {
+  if (props.snapshot) return
   await Promise.all([
     fetchOdontogram(patientId),
     fetchTreatments(patientId),
-    fetchTimeline(patientId)
+    props.mode === 'full' ? fetchTimeline(patientId) : undefined
   ])
 }
 
-onMounted(async () => {
-  await loadAll(props.patientId)
+onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  loadAll(props.patientId)
 })
 
 onUnmounted(() => {
+  patientMutationSequence++
+  undoStack.value = []
   window.removeEventListener('keydown', handleKeydown)
 })
 
@@ -230,16 +263,13 @@ watch(() => props.patientId, async (newId) => {
     historyData.value = []
     historyRequestSequence++
     historyLoading.value = false
-    await Promise.all([
-      fetchOdontogram(newId),
-      fetchTreatments(newId),
-      fetchTimeline(newId)
-    ])
+    await loadAll(newId)
   }
 })
 
 watch(() => props.planId, () => {
   patientMutationSequence++
+  undoStack.value = []
   isSavingTreatment.value = false
   selectedTooth.value = null
   selectedTreatmentType.value = null
@@ -258,7 +288,7 @@ watch(hoveredTooth, (toothNumber) => {
 // ============================================================================
 
 function getToothData(toothNumber: number) {
-  const record = getToothRecord(toothNumber)
+  const record = chartTeeth.value.find(tooth => tooth.tooth_number === toothNumber)
   return {
     generalCondition: record?.general_condition || 'healthy',
     isDisplaced: record?.is_displaced ?? false,
@@ -266,17 +296,9 @@ function getToothData(toothNumber: number) {
   }
 }
 
-function treatmentIncludesTooth(treatment: Treatment, toothNumber: number): boolean {
-  return treatment.teeth.some(t => t.tooth_number === toothNumber)
-}
-
 /** Return per-tooth views for a given tooth number, honoring statusFilter. */
 function getFilteredTreatments(toothNumber: number): ToothTreatmentView[] {
-  const source: Treatment[] = isViewingHistory.value
-    ? displayTreatments.value.filter(t => treatmentIncludesTooth(t, toothNumber))
-    : getToothTreatments(toothNumber)
-
-  const views = viewsForTooth(source, toothNumber)
+  const views = viewsForTooth(chartTreatments.value, toothNumber)
   if (!props.statusFilter?.length) return views
   return views.filter(v => props.statusFilter?.includes(v.status))
 }
@@ -335,8 +357,9 @@ const lowerMidlineBridgeStatus = computed<'existing' | 'planned' | null>(() => {
 // ============================================================================
 
 function handleKeydown(e: KeyboardEvent) {
-  if (isSavingTreatment.value) return
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+  if (isReadonly.value || isSavingTreatment.value || e.defaultPrevented || e.repeat) return
+  if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"], [role="combobox"]')) return
+  if (document.querySelector('[role="dialog"][data-state="open"]')) return
 
   if (e.key === 'Escape') {
     if (isMultiToothMode.value && multiToothSelection.value.teeth.length > 0) {
@@ -356,11 +379,12 @@ function handleKeydown(e: KeyboardEvent) {
     return
   }
 
-  if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'z' && undoStack.value.length) {
     e.preventDefault()
     handleUndo()
     return
   }
+  if (e.ctrlKey || e.metaKey || e.altKey || isDiagnosisMode.value) return
 
   if (e.key.toLowerCase() === 'p') {
     selectedTreatmentStatus.value = 'planned'
@@ -384,6 +408,10 @@ function handleKeydown(e: KeyboardEvent) {
 
 function handleSurfaceClick(toothNumber: number, surface: Surface) {
   if (isReadonly.value || isSavingTreatment.value) return
+  if (isDiagnosisMode.value) {
+    handleToothClick(toothNumber)
+    return
+  }
   if (!isClickToApplyMode.value) {
     selectedTooth.value = toothNumber
     return
@@ -408,6 +436,7 @@ function handleToothClick(toothNumber: number) {
   if (isReadonly.value || isSavingTreatment.value) return
   selectedTooth.value = toothNumber
   if (isDiagnosisMode.value) {
+    emit('toothSelected', toothNumber)
     selectedTreatmentType.value = null
     selectedCatalogItemId.value = null
     showSurfaceSelector.value = true
@@ -534,7 +563,7 @@ function requestMultiToothConfirm() {
 async function confirmMultiToothSelection(
   teethRoles: Array<{ tooth_number: number, role: 'pillar' | 'pontic' }> | null = null
 ) {
-  if (isSavingTreatment.value) return
+  if (isReadonly.value || isSavingTreatment.value) return
   const operationSequence = patientMutationSequence
   const patientId = props.patientId
   const planId = props.planId
@@ -568,10 +597,12 @@ async function confirmMultiToothSelection(
   try {
     let created: Treatment | undefined
     let treatmentId: string
+    let itemId: string | undefined
     if (isPlanningMode.value && planId) {
       const item = await treatmentPlansApi.addItem(planId, { create_treatment: payload })
       if (!item) return
       if (operationSequence !== patientMutationSequence || patientId !== props.patientId || planId !== props.planId) return
+      itemId = item.id
       treatmentId = item.treatment_id
       await fetchTreatments(patientId)
       if (operationSequence !== patientMutationSequence || patientId !== props.patientId || planId !== props.planId) return
@@ -584,7 +615,7 @@ async function confirmMultiToothSelection(
       treatmentId = result.id
     }
 
-    undoStack.value.push({ treatmentId, type: cfg.key })
+    undoStack.value.push({ treatmentId, itemId, planId })
     resetMultiToothSelection()
     if (created) emit('treatmentAdd', created)
     emit('treatmentsChanged')
@@ -594,7 +625,7 @@ async function confirmMultiToothSelection(
     toast.add({
       title: t('odontogram.treatments.treatmentAdded'),
       color: 'success',
-      actions: [{ label: t('common.undo'), onClick: handleUndo }]
+      actions: [{ label: t('common.undo'), onClick: () => handleUndo(treatmentId) }]
     })
   } finally {
     if (operationSequence === patientMutationSequence) isSavingTreatment.value = false
@@ -613,7 +644,7 @@ function handleToothContextMenu(toothNumber: number, event: MouseEvent) {
 }
 
 async function applyTreatment(toothNumber: number, surfaces?: Surface[]): Promise<boolean> {
-  if (isSavingTreatment.value || (!selectedTreatmentType.value && !selectedCatalogItemId.value)) return false
+  if (isReadonly.value || isSavingTreatment.value || (!selectedTreatmentType.value && !selectedCatalogItemId.value)) return false
   const operationSequence = patientMutationSequence
   const patientId = props.patientId
   const planId = props.planId
@@ -639,11 +670,13 @@ async function applyTreatment(toothNumber: number, surfaces?: Surface[]): Promis
   try {
     let treatment: Treatment | undefined
     let treatmentId: string
+    let itemId: string | undefined
     let clinicalType = selectedTreatmentType.value || 'other'
     if (isPlanningMode.value && planId) {
       const item = await treatmentPlansApi.addItem(planId, { create_treatment: payload })
       if (!item) return false
       if (operationSequence !== patientMutationSequence || patientId !== props.patientId || planId !== props.planId) return false
+      itemId = item.id
       treatmentId = item.treatment_id
       await fetchTreatments(patientId)
       if (operationSequence !== patientMutationSequence || patientId !== props.patientId || planId !== props.planId) return false
@@ -658,12 +691,12 @@ async function applyTreatment(toothNumber: number, surfaces?: Surface[]): Promis
       clinicalType = created.clinical_type
     }
 
-    undoStack.value.push({ treatmentId, type: clinicalType })
+    undoStack.value.push({ treatmentId, itemId, planId })
     toast.add({
       title: `${t(`odontogram.treatments.types.${clinicalType}`, clinicalType)} - ${t('odontogram.tooth')} ${toothNumber}`,
       description: t('odontogram.treatments.treatmentAdded'),
       color: 'success',
-      actions: [{ label: t('common.undo'), onClick: handleUndo }]
+      actions: [{ label: t('common.undo'), onClick: () => handleUndo(treatmentId) }]
     })
     if (treatment) emit('treatmentAdd', treatment)
     emit('treatmentsChanged')
@@ -694,16 +727,30 @@ async function handleSurfaceConfirm(surfaces: Surface[]) {
   }
 }
 
-async function handleUndo() {
-  const lastAction = undoStack.value.pop()
-  if (!lastAction) return
-  const deleted = await deleteTreatment(lastAction.treatmentId)
-  if (!deleted) {
-    undoStack.value.push(lastAction)
-    return
+async function handleUndo(treatmentId?: string) {
+  if (isReadonly.value || isSavingTreatment.value) return
+  const index = treatmentId
+    ? undoStack.value.findIndex(action => action.treatmentId === treatmentId)
+    : undoStack.value.length - 1
+  const action = undoStack.value[index]
+  if (!action) return
+  const revision = patientMutationSequence
+  isSavingTreatment.value = true
+  try {
+    // Plan items have their own lifecycle. Removing the orphaned treatment
+    // is the plan service's responsibility.
+    const deleted = action.planId && action.itemId
+      ? await treatmentPlansApi.removeItem(action.planId, action.itemId)
+      : await deleteTreatment(action.treatmentId)
+    if (!deleted || revision !== patientMutationSequence) return
+    undoStack.value.splice(index, 1)
+    if (action.itemId) await fetchTreatments(props.patientId)
+    if (revision !== patientMutationSequence) return
+    emit('treatmentsChanged')
+    toast.add({ title: t('common.undone'), color: 'neutral' })
+  } finally {
+    if (revision === patientMutationSequence) isSavingTreatment.value = false
   }
-  emit('treatmentsChanged')
-  toast.add({ title: t('common.undone'), color: 'neutral' })
 }
 
 function cancelClickToApplyMode() {
@@ -776,12 +823,14 @@ function handleTreatmentDelete(treatmentId: string) {
 }
 
 async function confirmTreatmentDelete() {
-  if (!pendingDeleteTreatmentId.value) return
+  if (!pendingDeleteTreatmentId.value || deletingTreatment.value || isReadonly.value) return
   deletingTreatment.value = true
   try {
     // deleteTreatment toasts on failure and returns false — keep the edit
     // modal open so a retry works; only tear down on success.
-    const ok = await deleteTreatment(pendingDeleteTreatmentId.value)
+    const id = pendingDeleteTreatmentId.value
+    const ok = await deleteTreatment(id)
+    if (ok) undoStack.value = undoStack.value.filter(action => action.treatmentId !== id)
     showDeleteTreatmentConfirm.value = false
     pendingDeleteTreatmentId.value = null
     if (!ok) return
@@ -842,11 +891,68 @@ defineExpose({
 <template>
   <div class="odontogram-chart">
     <!-- Header -->
-    <div class="flex items-center justify-between mb-4">
-      <div class="flex min-w-0 items-center">
-        <h3 class="text-h1 text-default">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <h3 class="text-base font-semibold text-default">
           {{ t('odontogram.title') }}
         </h3>
+        <UBadge
+          v-if="isReadonly"
+          color="neutral"
+          variant="subtle"
+          icon="i-lucide-eye"
+        >
+          {{ t('odontogram.readOnly') }}
+        </UBadge>
+        <UPopover
+          v-else
+          v-model:open="numberPicker"
+          :content="{ align: 'start' }"
+        >
+          <UButton
+            color="primary"
+            variant="soft"
+            icon="i-lucide-hash"
+            trailing-icon="i-lucide-chevron-down"
+            :disabled="loading || treatmentsLoading || !!loadError || isSavingTreatment"
+            class="min-h-11"
+          >
+            {{ t('odontogram.tooth') }}
+          </UButton>
+          <template #content>
+            <div
+              class="max-h-[65vh] w-96 max-w-[94vw] overflow-y-auto p-3"
+              dir="ltr"
+            >
+              <div
+                v-for="row in ['upper', 'lower'] as const"
+                :key="row"
+                class="space-y-1 py-1"
+              >
+                <p class="text-caption font-medium text-muted">
+                  {{ t('odontogram.quadrants.' + row) }}
+                </p>
+                <div
+                  v-for="group in [teethLayout[row === 'upper' ? 'upperRight' : 'lowerRight'], teethLayout[row === 'upper' ? 'upperLeft' : 'lowerLeft']]"
+                  :key="group[0]"
+                  class="grid gap-1"
+                  :class="group.length === 8 ? 'grid-cols-8' : 'grid-cols-5'"
+                >
+                  <button
+                    v-for="n in group"
+                    :key="n"
+                    type="button"
+                    class="min-h-11 rounded-lg bg-surface-muted text-sm font-semibold tabular-nums hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary"
+                    :aria-label="t('odontogram.tooth') + ' ' + n"
+                    @click="selectByNumber(n)"
+                  >
+                    {{ n }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </UPopover>
       </div>
 
       <!-- Dentition toggle -->
@@ -902,7 +1008,7 @@ defineExpose({
       class="flex flex-col gap-4"
     >
       <UAlert
-        v-if="selectedTooth !== null && !isClickToApplyMode"
+        v-if="selectedTooth !== null && !isClickToApplyMode && !isDiagnosisMode"
         icon="i-lucide-tooth"
         color="primary"
         variant="subtle"
@@ -1058,7 +1164,7 @@ defineExpose({
            scrolling. -->
       <GlobalTreatmentsStrip
         v-if="mode !== 'diagnosis'"
-        :treatments="displayTreatments"
+        :treatments="chartTreatments"
         :highlighted-ids="highlightedGlobalIds"
         @treatment-hover="handleGlobalHover"
         @arch-hover="handleArchHover"
@@ -1087,7 +1193,7 @@ defineExpose({
       <!-- Treatment List (only in standalone 'full' mode; other modes' parents render their own) -->
       <TreatmentListSection
         v-if="mode === 'full'"
-        :treatments="treatments"
+        :treatments="chartTreatments"
       />
 
       <!-- History (only in standalone 'full' mode) -->
@@ -1109,6 +1215,7 @@ defineExpose({
       :treatment-type="(selectedTreatmentType as ClinicalType) || 'filling_composite'"
       :status="selectedTreatmentStatus"
       :diagnosis-mode="isDiagnosisMode"
+      :saving="isSavingTreatment"
       @confirm="handleSurfaceConfirm"
       @cancel="selectedTooth = null"
     />
@@ -1249,12 +1356,6 @@ defineExpose({
 @container (max-width: 1200px) {
   .odontogram-grid {
     zoom: 0.9;
-  }
-}
-
-@container (max-width: 960px) {
-  .odontogram-grid {
-    zoom: 0.8;
   }
 }
 

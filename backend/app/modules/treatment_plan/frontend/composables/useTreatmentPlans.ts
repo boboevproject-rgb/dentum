@@ -50,6 +50,8 @@ export function useTreatmentPlans() {
   const page = ref(1)
   const pageSize = ref(20)
 
+  let listRevision = 0
+
   // Fetch plans list
   async function fetchPlans(options: {
     patient_id?: string
@@ -58,6 +60,7 @@ export function useTreatmentPlans() {
     page?: number
     page_size?: number
   } = {}) {
+    const revision = ++listRevision
     loading.value = true
     try {
       const params = new URLSearchParams()
@@ -74,18 +77,24 @@ export function useTreatmentPlans() {
         `/api/v1/treatment_plan/treatment-plans?${params}`,
         { errorToast: false }
       )
+      if (revision !== listRevision) return false
       plans.value = response.data
       total.value = response.total
       page.value = response.page
       pageSize.value = response.page_size
+      return true
     } catch (error) {
+      if (revision !== listRevision) return false
+      plans.value = []
+      total.value = 0
       console.error('Error fetching treatment plans:', error)
       toast.add({
         title: t('errors.loadFailed'),
         color: 'error'
       })
+      return false
     } finally {
-      loading.value = false
+      if (revision === listRevision) loading.value = false
     }
   }
 

@@ -48,9 +48,9 @@ watch(() => props.modelValue, (newVal) => {
 // Watch local changes and emit (skip if update came from props)
 watch([hasContact, localContact], () => {
   if (isUpdatingFromProps.value) return
-  if (hasContact.value && localContact.value.name && localContact.value.phone) {
+  if (hasContact.value) {
     emit('update:modelValue', { ...localContact.value })
-  } else if (!hasContact.value) {
+  } else {
     emit('update:modelValue', null)
   }
 }, { deep: true })
@@ -94,6 +94,8 @@ function clearContact() {
         >
           <UInput
             v-model="localContact.name"
+            required
+            maxlength="100"
             :placeholder="t('patients.emergencyContact.namePlaceholder')"
             :disabled="readonly"
           />
@@ -118,6 +120,8 @@ function clearContact() {
         >
           <UInput
             v-model="localContact.phone"
+            required
+            maxlength="20"
             type="tel"
             :placeholder="t('patients.emergencyContact.phonePlaceholder')"
             :disabled="readonly"

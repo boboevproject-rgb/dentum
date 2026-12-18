@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // Global launcher: a floating button + the slide-over drawer, plus the
-// Cmd/Ctrl+K shortcut. Teleports to <body> via UButton (fixed) and
+// Cmd/Ctrl+Alt+K shortcut. Teleports to <body> via UButton (fixed) and
 // USlideover (portal), so it overlays every page.
 const { t } = useI18n()
 const { open, toggle, messages, busy, reset } = useCopilot()
 
 function onKeydown(e: KeyboardEvent) {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+  if ((e.metaKey || e.ctrlKey) && e.altKey && !e.shiftKey && e.code === 'KeyK') {
+    if (!open.value && document.querySelector('[role="dialog"][data-state="open"]')) return
     e.preventDefault()
     toggle()
   }
@@ -19,7 +20,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <ClientOnly>
     <UButton
-      class="fixed bottom-4 end-4 z-40 rounded-full shadow-lg"
+      class="copilot-launcher fixed bottom-4 end-4 z-40 size-11 justify-center rounded-full shadow-lg"
+      aria-keyshortcuts="Control+Alt+K Meta+Alt+K"
       icon="i-lucide-sparkles"
       size="lg"
       color="primary"
@@ -72,3 +74,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     </USlideover>
   </ClientOnly>
 </template>
+
+<style scoped>
+@media (width < 64rem) {
+  :global(body:has(.patient-bottom-bar) .copilot-launcher) {
+    bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+}
+</style>

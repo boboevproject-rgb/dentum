@@ -1,10 +1,6 @@
 import type { OverdueInvoice } from '~~/app/types'
 
-/**
- * Shared state for reports widgets on the home dashboard. Overdue
- * invoices are fetched once and reused by the hero tile and the
- * attention panel.
- */
+/** Keep the account summary and its itemized list on the same response. */
 export function useHomeReports() {
   const { fetchOverdueInvoices } = useReports()
 

@@ -158,3 +158,26 @@ def test_as_utc_and_safe_zone():
     # Invalid ids fall back instead of raising.
     assert safe_zone("Not/AZone").key == "Europe/Madrid"
     assert safe_zone(None).key == "Europe/Madrid"
+
+
+@pytest.mark.asyncio
+async def test_create_and_partial_resize_require_positive_duration(db_session: AsyncSession):
+    world = await _mkworld(db_session)
+    start = datetime(2026, 9, 7, 8, 0)
+    with pytest.raises(ValueError, match="end time must be after"):
+        await AppointmentService.create_appointment(
+            db_session, world["clinic_id"], _payload(world, start, start)
+        )
+    apt = await AppointmentService.create_appointment(
+        db_session, world["clinic_id"], _payload(world, start, start + timedelta(minutes=20))
+    )
+    # Stored as UTC, updated using the clinic's local time (Lima).
+    with pytest.raises(ValueError, match="end time must be after"):
+        await AppointmentService.update_appointment(
+            db_session, apt, {"end_time": start - timedelta(minutes=5)}
+        )
+    with pytest.raises(ValueError, match="end time must be after"):
+        await AppointmentService.update_appointment(
+            db_session, apt, {"start_time": start + timedelta(minutes=20)}
+        )
+    assert apt.end_time - apt.start_time == timedelta(minutes=20)

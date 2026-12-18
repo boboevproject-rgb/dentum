@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { useOdontogramTimeline } from '#module-layers/odontogram/frontend/composables/useOdontogramTimeline'
 import { useTreatments } from '#module-layers/odontogram/frontend/composables/useTreatments'
 
 /**
@@ -55,6 +56,13 @@ describe('useTreatments.fetchTreatments', () => {
     )
   })
 
+  it('requests performed records when filtering for existing conditions', async () => {
+    getMock.mockResolvedValueOnce({ data: rows(0, 1), total: 1 })
+    const { fetchTreatments } = useTreatments()
+    await fetchTreatments('p1', { status: 'existing' })
+    expect(getMock.mock.calls[0]![0]).toContain('status=performed')
+  })
+
   it('ignores a slower response from the previous patient', async () => {
     let finishFirst: ((value: { data: ReturnType<typeof rows>, total: number }) => void) | undefined
     getMock
@@ -84,6 +92,45 @@ describe('useTreatments.fetchTreatments', () => {
 
     expect(treatments.value).toEqual([])
     expect(error.value).toBe('Failed to load treatments')
+    consoleError.mockRestore()
+  })
+})
+
+describe('odontogram snapshots', () => {
+  beforeEach(() => {
+    getMock.mockReset()
+  })
+
+  it('keeps the original status of an item completed after the selected day', async () => {
+    const later = { id: 'later', status: 'performed', performed_by_name: 'Doctor', performed_at: '2026-02-03T10:00:00Z' }
+    getMock.mockResolvedValueOnce({
+      data: {
+        teeth: [{ tooth_number: 11, general_condition: 'missing' }],
+        treatments: [later, { id: 'earlier', status: 'performed', performed_at: '2026-01-02T13:00:00Z' }]
+      }
+    })
+    const timeline = useOdontogramTimeline()
+    await timeline.fetchOdontogramAtDate('patient', '2026-01-02')
+    expect(timeline.historicalTeeth.value[0]?.general_condition).toBe('missing')
+    expect(timeline.historicalTreatments.value).toMatchObject([
+      { id: 'later', status: 'planned', performed_by_name: null, performed_at: null },
+      { id: 'earlier', status: 'existing' }
+    ])
+    expect(later.status).toBe('performed')
+    timeline.returnToCurrentView()
+    expect(timeline.historicalTreatments.value).toEqual([])
+    expect(timeline.isViewingHistory.value).toBe(false)
+  })
+
+  it('distinguishes an unavailable snapshot from an empty record', async () => {
+    getMock.mockRejectedValueOnce(new Error('offline'))
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const timeline = useOdontogramTimeline()
+    await timeline.fetchOdontogramAtDate('patient', '2026-01-02')
+    expect(timeline.error.value).toBe(true)
+    expect(timeline.viewingDate.value).toBeNull()
+    timeline.returnToCurrentView()
+    expect(timeline.error.value).toBe(false)
     consoleError.mockRestore()
   })
 })

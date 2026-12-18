@@ -1,4 +1,20 @@
 {
+  "workspace": {
+    "profile": "Profilom",
+    "searchHint": "Írjon be legalább két karaktert",
+    "modulesError": "Nem sikerült betölteni a modulokat",
+    "dentist": "Fogorvosi időpontok",
+    "assistant": "Asszisztensi beosztás",
+    "receptionist": "Recepció",
+    "mine": "Időpontjaim",
+    "clinic": "Teljes klinika",
+    "chart": "Karton",
+    "remaining": "Következő",
+    "waiting": "Várakozók",
+    "complete": "Befejezve",
+    "noMatch": "Nincs megfelelő időpont",
+    "visits": "Időpontok"
+  },
   "app": {
     "name": "Dentum",
     "tagline": "Fogorvosi rendelő ügyvitele",
@@ -166,6 +182,7 @@
     "linkError": "Hiba a csatolmány csatolásakor"
   },
   "patients": {
+    "restore": "Páciens visszaállítása",
     "title": "Páciensek",
     "create": "Új páciens",
     "edit": "Páciens szerkesztése",
@@ -852,6 +869,30 @@
     "tooth": "Fog"
   },
   "appointments": {
+    "schedule": {
+      "list": "Lista",
+      "slots": "Szabad időpontok",
+      "board": "Várólista",
+      "mine": "Saját időpontok",
+      "all": "Minden időpont",
+      "allDoctors": "Minden szakember",
+      "allRooms": "Minden rendelő",
+      "clear": "Szűrők törlése",
+      "search": "Keresés név vagy telefonszám alapján",
+      "notFound": "Nincs a szűrőknek megfelelő időpont",
+      "refresh": "Naptár frissítése",
+      "selectRoom": "Rendelő kiválasztása",
+      "card": "Karton",
+      "details": "Időpont",
+      "timeError": "A kezdés és a befejezés ugyanarra a napra essen.",
+      "invalidPatient": "A páciens adatai nem nyithatók meg. Ellenőrizze a kartont vagy válassza ki újra a pácienst.",
+      "conflictConfirm": "Menti az átfedés ellenére?",
+      "end": "Befejezés",
+      "unknown": "Nincs megadva",
+      "view": "Időpont megtekintése",
+      "noPermission": "Nincs jogosultsága időpontot foglalni.",
+      "checkFailed": "A foglaltság nem ellenőrizhető. Próbálja újra."
+    },
     "title": "Időpontnaptár",
     "checkin": {
       "qr": "Bejelentkezési QR",

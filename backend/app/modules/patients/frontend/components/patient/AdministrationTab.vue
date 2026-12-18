@@ -35,9 +35,6 @@ const api = useApi()
 const router = useRouter()
 const route = useRoute()
 
-// Current mode (default to budgets)
-const currentMode = ref<AdministrationMode>('budgets')
-
 // Slot availability for the optional `payments` mode. Reactive against
 // the slot registry so HMR / late module registration is picked up.
 const paymentsAvailable = computed(() =>
@@ -45,9 +42,11 @@ const paymentsAvailable = computed(() =>
 )
 
 const availableModes = computed<AdministrationMode[]>(() => {
-  const modes: AdministrationMode[] = ['budgets', 'billing']
+  const modes: AdministrationMode[] = []
+  if (can(PERMISSIONS.budget.read)) modes.push('budgets')
+  if (can(PERMISSIONS.billing.read)) modes.push('billing')
   if (paymentsAvailable.value) modes.push('payments')
-  modes.push('documents')
+  if (can(PERMISSIONS.documents.read)) modes.push('documents')
   return modes
 })
 
@@ -55,6 +54,7 @@ const availableModes = computed<AdministrationMode[]>(() => {
 const budgets = ref<BudgetListItem[]>([])
 const budgetsTotal = ref(0)
 const budgetsLoading = ref(false)
+const budgetsError = ref(false)
 const budgetsPage = ref(1)
 const budgetsPageSize = 20
 const budgetsTotalPages = computed(() => Math.ceil(budgetsTotal.value / budgetsPageSize))
@@ -62,6 +62,7 @@ const budgetsTotalPages = computed(() => Math.ceil(budgetsTotal.value / budgetsP
 async function loadBudgets() {
   if (!can(PERMISSIONS.budget.read)) return
   budgetsLoading.value = true
+  budgetsError.value = false
   try {
     const params = new URLSearchParams({
       patient_id: props.patientId,
@@ -74,6 +75,7 @@ async function loadBudgets() {
     budgets.value = response.data
     budgetsTotal.value = response.total
   } catch {
+    budgetsError.value = true
     budgets.value = []
     budgetsTotal.value = 0
   } finally {
@@ -89,31 +91,11 @@ watch(() => props.patientId, () => {
 
 onMounted(loadBudgets)
 
-// Sync mode with URL query param
-watch(currentMode, (mode) => {
-  router.replace({
-    query: {
-      ...route.query,
-      adminMode: mode
-    }
-  })
-})
-
-// Initialize from URL on mount — validate against the modes actually
-// available right now so a stale `adminMode=payments` link falls back
-// gracefully when the slot has no providers.
-onMounted(() => {
-  const queryMode = route.query.adminMode as AdministrationMode
-  if (queryMode && availableModes.value.includes(queryMode)) {
-    currentMode.value = queryMode
-  }
-})
-
-// If the active mode disappears at runtime (e.g. permission revoked,
-// late slot registration races), drop back to the default.
-watch(availableModes, (modes) => {
-  if (!modes.includes(currentMode.value)) {
-    currentMode.value = 'budgets'
+const currentMode = computed({
+  get: () => availableModes.value.find(mode => mode === route.query.adminMode)
+    ?? availableModes.value[0] ?? 'budgets',
+  set: (adminMode: AdministrationMode) => {
+    router.replace({ query: { ...route.query, tab: 'administration', adminMode } })
   }
 })
 
@@ -135,6 +117,7 @@ const { format: formatCurrency } = useCurrency()
     <!-- Mode pill-bar -->
     <AdministrationModeToggle
       v-model="currentMode"
+      :available="availableModes"
       :badges="{ budgets: budgetsTotal || undefined }"
     />
 
@@ -180,6 +163,12 @@ const { format: formatCurrency } = useCurrency()
         />
       </div>
 
+      <UAlert
+        v-else-if="budgetsError"
+        color="error"
+        :title="t('errors.loadFailed')"
+        :actions="[{ label: t('common.retry'), onClick: loadBudgets }]"
+      />
       <!-- Empty state -->
       <UCard
         v-else-if="budgets.length === 0"
@@ -211,10 +200,10 @@ const { format: formatCurrency } = useCurrency()
           >
             <NuxtLink
               :to="`/budgets/${budget.id}?from=patient&patientId=${patientId}`"
-              class="flex items-center justify-between hover:bg-surface-muted -mx-4 px-4 py-2 rounded-lg transition-colors"
+              class="flex flex-wrap gap-2 items-center justify-between hover:bg-surface-muted -mx-4 px-4 py-2 rounded-lg transition-colors"
             >
               <div>
-                <div class="flex items-center gap-3">
+                <div class="flex flex-wrap items-center gap-3">
                   <span class="font-medium text-default">
                     {{ budget.budget_number }}
                   </span>

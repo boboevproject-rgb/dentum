@@ -33,7 +33,7 @@ const conversionPct = computed(() =>
     :ui="{ body: 'p-3' }"
   >
     <template #header>
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <UIcon
             name="i-lucide-bell"
@@ -57,7 +57,7 @@ const conversionPct = computed(() =>
 
     <div
       v-else
-      class="grid grid-cols-2 gap-2 sm:grid-cols-4 text-center"
+      class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-3 text-center [overflow-wrap:anywhere]"
     >
       <div>
         <div class="text-h2 text-default tnum">

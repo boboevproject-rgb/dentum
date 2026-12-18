@@ -8,6 +8,7 @@
  * Registered into ``patient.summary.cards`` by patients_clinical. Deep
  * links to the patient's Datos tab with the medical-history modal open.
  */
+import { PERMISSIONS } from '~~/app/config/permissions'
 import type { PatientExtended } from '~~/app/types'
 
 interface Ctx {
@@ -17,10 +18,13 @@ interface Ctx {
 const props = defineProps<{ ctx: Ctx }>()
 
 const { t } = useI18n()
+const { can } = usePermissions()
+const canEdit = computed(() => can(PERMISSIONS.medicalHistory.write))
 
+const route = useRoute()
 const patientId = computed(() => props.ctx.patient.id)
-const { medicalHistory, isLoading } = useMedicalHistory(patientId)
-const { alerts, isLoading: loadingAlerts } = usePatientAlerts(patientId)
+const { medicalHistory, isLoading, loadError } = useMedicalHistory(patientId)
+const alerts = computed(() => props.ctx.patient.active_alerts)
 
 const allergyCount = computed(() => medicalHistory.value.allergies.length)
 const diseaseCount = computed(() => medicalHistory.value.systemic_diseases.length)
@@ -47,9 +51,12 @@ const severity = computed<'neutral' | 'info' | 'warning' | 'danger'>(() => {
   return 'neutral'
 })
 
-const href = computed(
-  () => `/patients/${patientId.value}?tab=info&edit=medical`
-)
+const href = computed(() => {
+  const query = new URLSearchParams({ tab: 'info' })
+  if (canEdit.value) query.set('edit', 'medical')
+  if (typeof route.query.returnTo === 'string') query.set('returnTo', route.query.returnTo)
+  return `/patients/${patientId.value}?${query}`
+})
 
 const isEmpty = computed(() =>
   allergyCount.value === 0
@@ -64,12 +71,12 @@ const isEmpty = computed(() =>
     :title="t('patientDetail.medicalHistory', 'Historial médico')"
     icon="i-lucide-heart-pulse"
     :severity="severity"
-    :loading="isLoading || loadingAlerts"
-    :empty="isEmpty"
+    :loading="isLoading"
+    :empty="isEmpty || !!loadError"
     :to="href"
   >
     <template #empty>
-      {{ t('patientDetail.completeMedicalHistory', 'Sin historial médico. Complétalo para registrar alergias, condiciones y medicación.') }}
+      {{ loadError || t('patientDetail.completeMedicalHistory') }}
     </template>
 
     <div class="space-y-1.5 text-caption">
@@ -96,7 +103,7 @@ const isEmpty = computed(() =>
             <span
               v-if="a.severity"
               class="text-subtle"
-            >({{ a.severity }})</span>
+            >({{ t('patients.medicalHistory.severity.' + a.severity) }})</span>
           </li>
         </ul>
       </div>
@@ -144,7 +151,7 @@ const isEmpty = computed(() =>
     </div>
 
     <template #footer>
-      <span>{{ t('patientDetail.editMedicalHistory', 'Editar historial') }}</span>
+      <span>{{ canEdit ? t('patientDetail.editMedicalHistory') : t('common.viewDetails') }}</span>
     </template>
   </SummaryCard>
 </template>

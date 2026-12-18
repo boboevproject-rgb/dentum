@@ -10,7 +10,6 @@ let clientRefreshInFlight: Promise<boolean> | null = null
 
 export function useAuth() {
   const config = useRuntimeConfig()
-  const router = useRouter()
 
   // Use different API URL for server (Docker internal) vs client (browser)
   const apiBaseUrl = computed(() =>
@@ -19,6 +18,9 @@ export function useAuth() {
 
   // State
   const user = useState<User | null>('auth:user', () => null)
+  // /me calculates effective permissions for the first membership.
+  // Role personalizes the workspace only. Access always goes through can().
+  const role = useState<string | null>('auth:role', () => null)
   const permissions = useState<string[]>('auth:permissions', () => [])
   // ADR 0023: the tokens are HttpOnly cookies set by the backend — JS
   // never sees them. ``dp_csrf`` (readable) doubles as the "a session
@@ -51,8 +53,9 @@ export function useAuth() {
       }
     })
 
-    // The backend set the session cookies; load the user through them.
+    if (import.meta.client) refreshCookie('dp_csrf')
     await fetchUser()
+    if (!user.value) throw new Error('Session unavailable')
   }
 
   /** The backend already set the session cookies on the out-of-band call
@@ -60,6 +63,7 @@ export function useAuth() {
    *  stay for call-site compatibility during the transition release. */
   async function applyTokens(_access?: string, _refresh?: string): Promise<void> {
     await fetchUser()
+    if (!user.value) throw new Error('Session unavailable')
   }
 
   async function logout(): Promise<void> {
@@ -78,12 +82,10 @@ export function useAuth() {
     }
     user.value = null
     permissions.value = []
-    // SSR: skip router.push — calling it from middleware can crash the
-    // response. The global auth middleware redirects to /login once it
-    // sees isAuthenticated === false.
-    if (import.meta.client) {
-      await router.push('/login')
-    }
+    role.value = null
+    // Discard the whole in-memory patient, chart, and module cache on a
+    // shared workstation. An SPA navigation keeps those useState refs alive.
+    if (import.meta.client) window.location.replace('/login')
   }
 
   // Dedupe concurrent refreshes. Without this, a page that fires N
@@ -132,6 +134,7 @@ export function useAuth() {
           credentials: 'include',
           headers: cookieHeaders()
         })
+        role.value = me.data.clinics[0]?.role ?? null
         user.value = me.data.user
         permissions.value = me.data.permissions
         return true
@@ -160,6 +163,7 @@ export function useAuth() {
         credentials: 'include',
         headers: sessionHeaders()
       })
+      role.value = response.data.clinics[0]?.role ?? null
       user.value = response.data.user
       permissions.value = response.data.permissions
     } catch (error: unknown) {
@@ -191,12 +195,14 @@ export function useAuth() {
       }
     } catch {
       user.value = null
+      role.value = null
       permissions.value = []
     }
   }
 
   return {
     user: readonly(user),
+    role: readonly(role),
     permissions: readonly(permissions),
     hasSession,
     isAuthenticated,

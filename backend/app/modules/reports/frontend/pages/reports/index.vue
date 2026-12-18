@@ -98,11 +98,11 @@ const drilldownCards = computed(() => [
   <div class="space-y-6">
     <!-- Sticky header: title + date range filter -->
     <header
-      class="sticky top-0 z-10 -mx-4 px-4 py-3 bg-surface border-b border-default flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+      class="sticky top-0 z-10 -mx-3 px-3 sm:-mx-4 sm:px-4 py-3 bg-surface border-b border-default flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
     >
       <div class="min-w-0">
         <h1 class="text-display text-default truncate">
-          {{ t('reports.dashboard.title') }}
+          {{ t('nav.reports') }}
         </h1>
         <p class="text-caption text-muted truncate">
           {{ t('reports.dashboard.subtitle') }}
@@ -151,7 +151,7 @@ const drilldownCards = computed(() => [
       <nav
         v-if="drilldownCards.some(c => c.visible)"
         :aria-label="t('reports.dashboard.drilldown.title')"
-        class="-mx-4 px-4 flex gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible scrollbar-thin"
+        class="-mx-3 px-3 sm:-mx-4 sm:px-4 flex gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible scrollbar-thin"
       >
         <template
           v-for="card in drilldownCards"

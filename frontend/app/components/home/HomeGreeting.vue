@@ -2,16 +2,20 @@
 import { PERMISSIONS } from '~/config/permissions'
 
 const { t, locale } = useI18n()
-const { user } = useAuth()
+const { user, role } = useAuth()
+const { currentClinic } = useClinicState()
+const clock = computed(() => clinicNow(currentClinic.value?.timezone))
 const { can } = usePermissions()
 
-const now = ref(new Date())
+const now = ref(clock.value)
 
 function refreshNow() {
-  now.value = new Date()
+  now.value = clinicNow(currentClinic.value?.timezone)
 }
 
 let intervalId: ReturnType<typeof setInterval> | null = null
+
+watch(clock, refreshNow)
 
 onMounted(() => {
   refreshNow()
@@ -32,6 +36,9 @@ const greetingKey = computed(() => {
 const firstName = computed(() => user.value?.first_name?.trim() ?? '')
 
 const title = computed(() => {
+  if (role.value && ['dentist', 'assistant', 'receptionist'].includes(role.value)) {
+    return t(`workspace.${role.value}`)
+  }
   const g = t(greetingKey.value)
   return firstName.value ? `${g}, ${firstName.value}` : g
 })
@@ -57,6 +64,7 @@ const canWritePatients = computed(() => can(PERMISSIONS.patients.write))
     <template #actions>
       <UButton
         v-if="canWritePatients"
+        size="lg"
         to="/patients?new=1"
         variant="soft"
         color="neutral"
@@ -66,6 +74,7 @@ const canWritePatients = computed(() => can(PERMISSIONS.patients.write))
       </UButton>
       <UButton
         v-if="canWriteAppointments"
+        size="lg"
         to="/appointments?new=1"
         variant="solid"
         color="primary"
