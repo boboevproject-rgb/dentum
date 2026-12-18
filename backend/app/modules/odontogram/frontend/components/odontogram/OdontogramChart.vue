@@ -1009,7 +1009,7 @@ defineExpose({
     >
       <UAlert
         v-if="selectedTooth !== null && !isClickToApplyMode && !isDiagnosisMode"
-        icon="i-lucide-tooth"
+        icon="i-lucide-scan"
         color="primary"
         variant="subtle"
         :title="`${t('odontogram.tooth')} ${selectedTooth}`"

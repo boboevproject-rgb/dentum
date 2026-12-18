@@ -810,7 +810,7 @@ const planMenuItems = computed(() => [
         </template>
         <template v-else>
           <UIcon
-            name="i-lucide-hand-pointer"
+            name="i-lucide-pointer"
             class="w-4 h-4"
           />
           <span>{{ t('odontogram.instructions.selectTreatment') }}</span>

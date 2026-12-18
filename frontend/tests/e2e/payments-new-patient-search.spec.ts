@@ -39,6 +39,7 @@ test.describe('payments — new payment patient search', () => {
 
     const createForm = loggedIn.locator('[data-testid="patient-selector-create-form"]')
     await expect(createForm).toBeVisible()
+    await expect(createForm.locator('input[autocomplete="given-name"]')).toBeFocused()
     await createForm.locator('[data-testid="patient-selector-create-submit"]').click()
 
     // Patient card replaces the selector — the picker resolved a real

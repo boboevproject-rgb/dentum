@@ -159,7 +159,7 @@ function getEventMeta(entry: TimelineEntry): MetaChip[] {
   const teeth = Array.isArray(data.tooth_numbers) ? data.tooth_numbers : null
   if (teeth && teeth.length > 0) {
     chips.push({
-      icon: 'i-lucide-tooth',
+      icon: 'i-lucide-scan',
       label: t('patients.timeline.meta.teeth', { list: teeth.join(', ') })
     })
   }

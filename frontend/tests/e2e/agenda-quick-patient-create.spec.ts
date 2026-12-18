@@ -62,6 +62,7 @@ test.describe('agenda — quick patient create', () => {
     // Mini-form replaces the dropdown.
     const createForm = loggedIn.locator('[data-testid="patient-selector-create-form"]')
     await expect(createForm).toBeVisible()
+    await expect(createForm.locator('input[autocomplete="given-name"]')).toBeFocused()
 
     // The name split heuristic pre-fills first + last name from the typed query.
     const firstNameField = createForm.getByLabel(/Nombre|First name/i)

@@ -42,7 +42,7 @@ const form = reactive({
   last_name: '',
   phone: ''
 })
-const firstNameRef = ref<HTMLInputElement | null>(null)
+const firstNameRef = ref<{ inputRef?: HTMLInputElement } | null>(null)
 const isSubmitting = ref(false)
 const createError = ref<string | null>(null)
 const duplicateMatch = ref<Patient | null>(null)
@@ -134,7 +134,7 @@ function enterCreateMode(query: string) {
   createError.value = null
   duplicateMatch.value = null
   mode.value = 'create'
-  nextTick(() => firstNameRef.value?.focus())
+  nextTick(() => firstNameRef.value?.inputRef?.focus())
 }
 
 function cancelCreate() {
