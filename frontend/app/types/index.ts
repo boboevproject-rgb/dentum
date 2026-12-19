@@ -231,6 +231,7 @@ export interface AppointmentTreatmentBrief {
   plan_number?: string
   // Completion tracking
   completed_in_appointment: boolean
+  has_visit_note?: boolean
 }
 
 // Appointment types

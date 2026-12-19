@@ -9,6 +9,7 @@
  * slot.
  */
 import type { PatientExtended, PatientLedger } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 interface Ctx {
   patient: PatientExtended
@@ -17,6 +18,7 @@ interface Ctx {
 const props = defineProps<{ ctx: Ctx }>()
 
 const { t } = useI18n()
+const { can } = usePermissions()
 const { format: formatCurrency } = useCurrency()
 const { fetchPatientLedger } = usePayments()
 
@@ -44,7 +46,7 @@ const href = computed(
 )
 
 const ctaLabel = computed(() => {
-  if (debt.value > 0) return t('patientDetail.collect')
+  if (debt.value > 0 && can(PERMISSIONS.payments.recordWrite)) return t('patientDetail.collect')
   return t('patientDetail.viewLedger')
 })
 

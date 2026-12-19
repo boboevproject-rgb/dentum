@@ -11,7 +11,7 @@ Returned by `PaymentsModule.get_permissions()` (relative names
 | Permission | Allows | Required by |
 |------------|--------|-------------|
 | `payments.record.read` | Listing payments, viewing payment details and refund logs, inspecting patient ledgers and pending charges, viewing budget allocations, fetching bulk budget and patient payment summaries, and querying payment status filter lists. | `GET /`, `GET /{payment_id}`, `GET /{payment_id}/refunds`, `GET /patients/{patient_id}/ledger`, `GET /patients/{patient_id}/pending-charges`, `GET /budgets/{budget_id}/allocations`, `POST /summary/by-budgets`, `POST /summary/by-patients`, `GET /filters/budgets-by-status`, `GET /filters/patients-with-debt`. |
-| `payments.record.write` | Recording patient collections and reallocating payments across budgets or patient on-account credit balances. | `POST /`, `POST /{payment_id}/reallocate`. |
+| `payments.record.write` | Recording patient collections and reallocating payments across budgets or patient on-account credit balances. | `POST /`, `POST /{payment_id}/reallocate`, `POST /billing/invoices/{invoice_id}/payments` (also requires `billing.write`). |
 | `payments.record.refund` | Issuing payment refunds back to patients. | `POST /{payment_id}/refunds`. |
 | `payments.reports.read` | Accessing payment reports including overview KPI summaries, method breakdowns, professional performance breakdowns, aging receivable debt analysis, refund audit logs, and collection trends over time. | `GET /reports/summary`, `GET /reports/by-method`, `GET /reports/by-professional`, `GET /reports/aging-receivables`, `GET /reports/refunds`, `GET /reports/trends`. |
 
@@ -25,7 +25,7 @@ Declared in the module manifest
 | admin         | `*`                                                                | Full control over payment operations, refunds, and financial reporting. |
 | dentist       | `record.read`, `record.write`, `record.refund`, `reports.read`     | Full clinical collection, reallocation, refund processing, and financial reporting. |
 | hygienist     | `record.read`                                                      | View payment records and patient ledgers for clinical context. |
-| assistant     | `record.read`, `record.write`                                      | Record patient collections and view ledgers chairside. |
+| assistant     | `record.read` | View payments and balances. Collection and reallocation require `record.write`. |
 | receptionist  | `record.read`, `record.write`, `reports.read`                      | Front-desk collections, reallocations, and payment report access; refunds restricted by default. |
 
 See `backend/app/core/auth/permissions.py` for the canonical role

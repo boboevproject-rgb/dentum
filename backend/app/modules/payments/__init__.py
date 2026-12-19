@@ -50,10 +50,9 @@ class PaymentsModule(BaseModule):
         "role_permissions": {
             "admin": ["*"],
             "dentist": ["record.read", "record.write", "record.refund", "reports.read"],
-            # Clinical-only roles don't see payment reports — they touch the
-            # ledger from the patient screen, not from the dashboards.
+            # Read the ledger chairside without recording or reallocating money.
             "hygienist": ["record.read"],
-            "assistant": ["record.read", "record.write"],
+            "assistant": ["record.read"],
             "receptionist": ["record.read", "record.write", "reports.read"],
         },
         "frontend": {

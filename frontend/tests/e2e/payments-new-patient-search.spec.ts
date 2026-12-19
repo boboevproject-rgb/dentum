@@ -13,6 +13,52 @@ import { test, expect } from './_fixtures'
 
 const API_BASE = process.env.E2E_API_BASE || 'http://localhost:8000'
 
+for (const role of ['assistant', 'receptionist', 'dentist'] as const) {
+  test.describe(`payment permissions — ${role}`, () => {
+    test.use({ role })
+
+    test('an issued invoice requires payment access in addition to invoice access', async ({ loggedIn: page }) => {
+      test.setTimeout(90_000)
+      const invoices = await page.request.get(`${API_BASE}/api/v1/billing/invoices?status=issued&page_size=1`)
+      expect(invoices.ok()).toBeTruthy()
+      const [invoice] = (await invoices.json()).data
+      expect(invoice?.invoice_number).toBeTruthy()
+      const [detail] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith(`/billing/invoices/${invoice.id}`) && r.ok()),
+        page.goto(`/invoices/${invoice.id}`)
+      ])
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(invoice.invoice_number)
+      const record = page.getByRole('button', { name: 'Record payment', exact: true })
+      if (role !== 'assistant') {
+        await record.click()
+        await expect(page.getByRole('dialog')).toContainText('Collect invoice')
+        return
+      }
+
+      await expect(record).toHaveCount(0)
+      const { patient_id: patientId, budget_id: budgetId } = (await detail.json()).data
+      await page.goto('/invoices', { waitUntil: 'networkidle' })
+      await page.getByRole('button', { name: 'New invoice', exact: true }).click()
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('New invoice')
+
+      await page.goto(`/budgets/${budgetId}`)
+      await expect(page.getByRole('heading', { name: 'Budget payments' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Collect', exact: true })).toHaveCount(0)
+
+      await page.goto('/payments')
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Payments')
+      await expect(page.getByRole('button', { name: 'New payment' })).toHaveCount(0)
+
+      await page.goto(`/patients/${patientId}?tab=administration&adminMode=payments`)
+      await expect(page.getByRole('heading', { name: 'Patient ledger' })).toBeVisible()
+      for (const width of [1440, 375]) {
+        await page.setViewportSize({ width, height: 844 })
+        await expect(page.getByRole('button', { name: /^(collect\b|record (first )?payment)/i })).toHaveCount(0)
+      }
+    })
+  })
+}
+
 test.describe('payments — new payment patient search', () => {
   test.use({ role: 'receptionist' })
 

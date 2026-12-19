@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import type { Patient, Surface } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 const router = useRouter()
+const { can } = usePermissions()
+const canCreate = computed(() => can(PERMISSIONS.treatmentPlans.write))
 const { t } = useI18n()
 const { locale } = useI18n()
 const { createPlanBatch, loading } = useTreatmentPlans()
@@ -35,6 +38,7 @@ const proposalLines = ref<ProposalLine[]>([
 
 // Fetch professionals on mount
 onMounted(() => {
+  if (!canCreate.value) return
   fetchProfessionals()
   treatmentCatalog.fetchTreatments()
 })
@@ -123,7 +127,7 @@ function surfacesAreValid(line: ProposalLine): boolean {
 }
 
 async function handleSubmit() {
-  if (!selectedPatient.value || !proposalLines.value.every(lineIsValid)) return
+  if (!canCreate.value || !selectedPatient.value || !proposalLines.value.every(lineIsValid)) return
 
   const plan = await createPlanBatch({
     plan: {
@@ -172,11 +176,17 @@ function goBack() {
         @click="goBack"
       />
       <h1 class="text-display text-default">
-        {{ t('treatmentPlans.create') }}
+        {{ canCreate ? t('treatmentPlans.create') : t('treatmentPlans.title') }}
       </h1>
     </div>
 
-    <UCard>
+    <UAlert
+      v-if="!canCreate"
+      color="warning"
+      icon="i-lucide-lock"
+      :title="t('common.forbidden')"
+    />
+    <UCard v-else>
       <form
         class="space-y-6"
         @submit.prevent="handleSubmit"

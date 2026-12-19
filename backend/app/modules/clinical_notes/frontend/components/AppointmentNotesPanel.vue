@@ -71,7 +71,7 @@ function startEdit(entry: ClinicalNote) {
 async function handleSubmit(
   payload: { body: string, toothNumber: number | null, attachmentDocumentIds: string[] }
 ) {
-  if (!appointmentId.value) return
+  if (!appointmentId.value || !canWrite.value || saving.value) return
   saving.value = true
   try {
     // The composable toasts on failure and returns null — keep the
@@ -131,7 +131,7 @@ watch(appointmentId, refresh, { immediate: true })
       </UButton>
     </div>
 
-    <div v-if="composerOpen">
+    <div v-if="composerOpen && canWrite">
       <NoteComposer
         :note-type="composerType"
         :initial-body="composerBody"

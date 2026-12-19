@@ -40,6 +40,10 @@ const {
   getPDFPreviewUrl
 } = useBudgets()
 
+// These transitions also change the linked treatment plan.
+const canChangeStatus = computed(() => can(PERMISSIONS.budget.write)
+  && (!currentBudget.value?.treatment_plan || can(PERMISSIONS.treatmentPlans.write)))
+
 // Manual Send buttons follow the clinic channel config (issue #287).
 // Budget PDFs travel over document channels only (issue #392 review).
 const { documentButtonsForPatient, ensureLoaded: ensureChannelsLoaded } = useClinicNotificationChannels()
@@ -271,7 +275,7 @@ function openSignatureModal(action: 'accept' | 'reject') {
 }
 
 async function handleSignatureSubmit() {
-  if (!currentBudget.value || !signatureForm.signed_by_name) return
+  if (!currentBudget.value || !canChangeStatus.value || !signatureForm.signed_by_name) return
 
   try {
     if (signatureAction.value === 'accept') {
@@ -311,7 +315,7 @@ function resetSignatureForm() {
 }
 
 async function handleCancel() {
-  if (!currentBudget.value) return
+  if (!currentBudget.value || !canChangeStatus.value) return
   if (!confirm(t('budget.confirmations.cancel'))) return
 
   try {
@@ -371,7 +375,7 @@ function resetSendForm() {
 }
 
 async function handleResend() {
-  if (!currentBudget.value) return
+  if (!currentBudget.value || !canChangeStatus.value) return
   if (!confirm(t('budget.confirmations.resend'))) return
 
   try {
@@ -469,7 +473,7 @@ const primaryActions = computed<EntityAction[]>(() => {
 
   // Resend is THE call-to-action on a terminal budget: clone to a new
   // draft version the linked plan follows (issue #162).
-  if (canResend(budget) && can(PERMISSIONS.budget.write)) {
+  if (canResend(budget) && canChangeStatus.value) {
     actions.push({
       key: 'resend',
       label: t('budget.actions.resend'),
@@ -498,7 +502,7 @@ const primaryActions = computed<EntityAction[]>(() => {
     })
   }
 
-  if (canAccept(budget) && can(PERMISSIONS.budget.write)) {
+  if (canAccept(budget) && canChangeStatus.value) {
     actions.push({
       key: 'reject',
       label: t('budget.actions.reject'),
@@ -547,7 +551,7 @@ const overflowActions = computed<EntityAction[]>(() => {
       onClick: handleDuplicate
     })
   }
-  if (canCancel(budget) && can(PERMISSIONS.budget.write)) {
+  if (canCancel(budget) && canChangeStatus.value) {
     actions.push({
       key: 'cancel',
       label: t('budget.actions.cancel'),
@@ -1028,7 +1032,10 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
     </UModal>
 
     <!-- Signature Modal -->
-    <UModal v-model:open="isSignatureModalOpen">
+    <UModal
+      v-if="canChangeStatus"
+      v-model:open="isSignatureModalOpen"
+    >
       <template #content>
         <UCard>
           <template #header>

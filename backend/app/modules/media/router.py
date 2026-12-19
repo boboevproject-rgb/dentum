@@ -15,13 +15,17 @@ from fastapi import (
     UploadFile,
     status,
 )
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
+from app.core.auth.rbac import has_permission_for
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 from app.modules.patients.service import PatientService
 
+from .attachment_registry import attachment_registry
+from .models import MediaAttachment
 from .schemas import (
     AttachmentCreate,
     AttachmentResponse,
@@ -40,6 +44,30 @@ from .validation import (
 )
 
 router = APIRouter()
+
+
+async def _require_owner_write(db: AsyncSession, ctx: ClinicContext, owner_type: str) -> None:
+    permission = attachment_registry.write_permission(owner_type)
+    if permission and not await has_permission_for(db, ctx.clinic_id, ctx.role, permission):
+        raise HTTPException(status_code=403, detail=f"Permission denied: {permission}")
+
+
+async def _require_document_owners_write(
+    document_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    """Editing or archiving a shared file affects all records displaying it."""
+    owner_types = await db.scalars(
+        select(MediaAttachment.owner_type)
+        .where(
+            MediaAttachment.clinic_id == ctx.clinic_id,
+            MediaAttachment.document_id == document_id,
+        )
+        .distinct()
+    )
+    for owner_type in owner_types:
+        await _require_owner_write(db, ctx, owner_type)
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +363,7 @@ async def update_document(
     data: DocumentUpdate,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("media.documents.write"))],
+    _owners: Annotated[None, Depends(_require_document_owners_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[DocumentResponse]:
     document = await DocumentService.get_document(db, ctx.clinic_id, document_id)
@@ -355,6 +384,7 @@ async def patch_photo_metadata(
     data: PhotoMetadataUpdate,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("media.documents.write"))],
+    _owners: Annotated[None, Depends(_require_document_owners_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[DocumentResponse]:
     document = await DocumentService.get_document(db, ctx.clinic_id, document_id)
@@ -380,6 +410,7 @@ async def delete_document(
     document_id: UUID,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("media.documents.write"))],
+    _owners: Annotated[None, Depends(_require_document_owners_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     document = await DocumentService.get_document(db, ctx.clinic_id, document_id)
@@ -440,6 +471,7 @@ async def link_attachment(
     _: Annotated[None, Depends(require_permission("media.attachments.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[AttachmentResponse]:
+    await _require_owner_write(db, ctx, data.owner_type)
     attachment = await AttachmentService.link(
         db,
         clinic_id=ctx.clinic_id,
@@ -469,6 +501,13 @@ async def unlink_attachment(
     _: Annotated[None, Depends(require_permission("media.attachments.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
+    owner_type = await db.scalar(
+        select(MediaAttachment.owner_type).where(
+            MediaAttachment.clinic_id == ctx.clinic_id, MediaAttachment.id == attachment_id
+        )
+    )
+    if owner_type is not None:
+        await _require_owner_write(db, ctx, owner_type)
     await AttachmentService.unlink(db, ctx.clinic_id, attachment_id)
 
 

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { PlannedTreatmentItem } from '~/types'
+import { PERMISSIONS } from '~/config/permissions'
 
 const props = defineProps<{
   modelValue?: PlannedTreatmentItem[]
+  lockedItemIds?: ReadonlySet<string>
   patientId?: string
   placeholder?: string
   /** Preselect every pending item of this plan once items load —
@@ -16,6 +18,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { can } = usePermissions()
 const { fetchPatientPendingItems } = useTreatmentPlans()
 const { formatPrice } = useCatalog()
 
@@ -67,6 +70,7 @@ function handleSelect(item: PlannedTreatmentItem) {
 }
 
 function removeItem(itemId: string) {
+  if (props.lockedItemIds?.has(itemId)) return
   selectedItems.value = selectedItems.value.filter(i => i.id !== itemId)
   emit('update:modelValue', selectedItems.value)
 }
@@ -194,7 +198,10 @@ const hasPendingTreatments = computed(() => {
         class="w-8 h-8 mx-auto mb-2 text-subtle"
       />
       <p>{{ t('appointments.noPendingTreatments') }}</p>
-      <p class="text-xs mt-1">
+      <p
+        v-if="can(PERMISSIONS.treatmentPlans.write)"
+        class="text-xs mt-1"
+      >
         {{ t('appointments.createPlanFirst') }}
       </p>
     </div>
@@ -255,7 +262,14 @@ const hasPendingTreatments = computed(() => {
             >
               {{ formatPrice(getItemPrice(item)) }}
             </span>
+            <UIcon
+              v-if="lockedItemIds?.has(item.id)"
+              name="i-lucide-lock"
+              class="size-4 text-muted"
+              :title="t('common.forbidden')"
+            />
             <UButton
+              v-else
               variant="ghost"
               color="neutral"
               icon="i-lucide-x"

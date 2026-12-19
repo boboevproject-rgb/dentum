@@ -26,8 +26,10 @@ Declared in the module manifest
 | admin         | `*`                                                                            | Full control across all treatment plan workflows. |
 | dentist       | `*`                                                                            | Full clinical control to create, confirm, and manage treatment plans. |
 | hygienist     | `plans.read`                                                                   | View treatment plans for clinical reference. |
-| assistant     | `plans.read`, `plans.write`                                                    | View and update plans, items, and sessions chairside. |
-| receptionist  | `plans.read`, `plans.write`, `plans.close`, `plans.reactivate`                 | Drives the pipeline inbox, records contact logs, closes or reactivates returning patient plans; confirmation stays with doctors. |
+| assistant     | `plans.read` | Read plans and schedule visits. Changes to the plan, sessions, clinical attachments and status are restricted. |
+| receptionist  | `plans.read` | Read plans and schedule visits. Changes to the plan, sessions, clinical attachments and status are restricted. |
+
+Staff need `treatment_plan.plans.write` to change a plan through an associated budget, a visit with completed plan items or an orthodontic session schedule. Independent budgets and regular appointment scheduling keep their own permission checks.
 
 See `backend/app/core/auth/permissions.py` for the canonical role
 table.

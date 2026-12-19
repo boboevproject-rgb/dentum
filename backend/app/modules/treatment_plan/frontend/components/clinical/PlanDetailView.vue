@@ -38,6 +38,8 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const toast = useToast()
 const { can } = usePermissions()
+const canWritePlan = computed(() => !props.readonly && can(PERMISSIONS.treatmentPlans.write))
+const canSchedule = computed(() => can(PERMISSIONS.appointments.write) && props.plan.status === 'active')
 const canReadChart = computed(() => can(PERMISSIONS.odontogram.read) && can(PERMISSIONS.odontogram.treatmentsRead))
 const canEditChart = computed(() => canReadChart.value && can(PERMISSIONS.odontogram.treatmentsWrite))
 
@@ -87,6 +89,7 @@ async function refreshPlan() {
 }
 
 async function onConfirmPlan() {
+  if (!canWritePlan.value || !can(PERMISSIONS.treatmentPlans.confirm)) return
   transitioning.value = true
   try {
     const result = await confirmPlan(props.plan.id)
@@ -100,6 +103,7 @@ async function onConfirmPlan() {
 }
 
 async function onClosePlanSubmit(payload: { closure_reason: string, closure_note?: string }) {
+  if (!canWritePlan.value || !can(PERMISSIONS.treatmentPlans.close)) return
   transitioning.value = true
   try {
     const result = await closePlan(props.plan.id, payload)
@@ -114,6 +118,7 @@ async function onClosePlanSubmit(payload: { closure_reason: string, closure_note
 }
 
 async function onReactivatePlan() {
+  if (!canWritePlan.value || !can(PERMISSIONS.treatmentPlans.reactivate)) return
   transitioning.value = true
   try {
     const result = await reactivatePlan(props.plan.id)
@@ -127,6 +132,7 @@ async function onReactivatePlan() {
 }
 
 async function onLogContact(payload: { channel: string, note?: string }) {
+  if (!canWritePlan.value) return
   transitioning.value = true
   try {
     const ok = await logContact(props.plan.id, payload)
@@ -167,10 +173,11 @@ const isLocked = computed(() => {
 })
 
 const isPaid = computed(() => props.plan.is_paid === true)
-const effectiveReadonly = computed(() =>
-  props.readonly || isLocked.value || isPaid.value || ['closed', 'completed', 'archived'].includes(props.plan.status)
+// An accepted quote allows operational reassignment, but cannot grant write access.
+const canChangeDoctor = computed(() =>
+  canWritePlan.value && !isPaid.value && !['closed', 'completed', 'archived'].includes(props.plan.status)
 )
-const canEditPlan = computed(() => !effectiveReadonly.value)
+const canEditPlan = computed(() => canChangeDoctor.value && !isLocked.value)
 
 function beginEditPlan() {
   editedTitle.value = props.plan.title || ''
@@ -312,7 +319,7 @@ async function handleCompleteItem(
   // Clinical-note capture moved to the clinical_notes module — orchestrate
   // both calls from the client so neither module imports the other.
   const item = props.plan.items.find(i => i.id === itemId)
-  if (!item || loading.value || props.readonly || props.plan.status !== 'active') return
+  if (!item || loading.value || !canWritePlan.value || props.plan.status !== 'active') return
   const completed = await completeItem(props.plan.id, itemId, {})
   if (!completed) return
   if (payload.noteBody && item?.treatment_id && can(PERMISSIONS.clinicalNotes.write)) {
@@ -354,7 +361,7 @@ function handleRemoveItem(itemId: string) {
 }
 
 async function confirmRemoveItem() {
-  if (!itemToRemove.value || removingItem.value || props.readonly) return
+  if (!itemToRemove.value || removingItem.value || !canEditPlan.value) return
   removingItem.value = true
   try {
     if (!await removeItem(props.plan.id, itemToRemove.value.id)) return
@@ -368,23 +375,26 @@ async function confirmRemoveItem() {
 }
 
 async function handleReorder(itemIds: string[]) {
+  if (!canEditPlan.value) return
   await reorderItems(props.plan.id, itemIds)
   emit('updated')
 }
 
 async function handleItemDoctorChange(itemId: string, professionalId: string | null) {
+  if (!canChangeDoctor.value) return
   await changeItemDoctor(props.plan.id, itemId, professionalId)
   emit('updated')
 }
 
 async function handleSessionComplete(itemId: string, sessionId: string) {
-  if (loading.value || props.readonly || props.plan.status !== 'active') return
+  if (loading.value || !canWritePlan.value || props.plan.status !== 'active') return
   if (!await completeSession(props.plan.id, itemId, sessionId, {})) return
   await odontogramRef.value?.refetchTreatments()
   emit('updated')
 }
 
 async function handleSessionCancel(itemId: string, sessionId: string) {
+  if (!canEditPlan.value) return
   await cancelSession(props.plan.id, itemId, sessionId, {})
   emit('updated')
 }
@@ -445,7 +455,7 @@ function handleGenerateBudget() {
           {{ t('clinical.plans.locked.viewBudget') }} {{ plan.budget?.budget_number }}
         </UButton>
         <UButton
-          v-if="!readonly && canGenerateBudget"
+          v-if="canWritePlan && canGenerateBudget"
           variant="soft"
           size="sm"
           icon="i-lucide-file-plus"
@@ -455,7 +465,7 @@ function handleGenerateBudget() {
           {{ t('clinical.plans.generateBudget') }}
         </UButton>
         <UButton
-          v-else-if="!readonly && isDraft && can(PERMISSIONS.budget.write)"
+          v-else-if="canWritePlan && isDraft && can(PERMISSIONS.budget.write)"
           variant="soft"
           size="sm"
           icon="i-lucide-file-plus"
@@ -467,7 +477,7 @@ function handleGenerateBudget() {
         </UButton>
 
         <UButton
-          v-if="!readonly && plan.status === 'closed' && can(PERMISSIONS.treatmentPlans.reactivate)"
+          v-if="canWritePlan && plan.status === 'closed' && can(PERMISSIONS.treatmentPlans.reactivate)"
           variant="solid"
           color="primary"
           size="sm"
@@ -520,7 +530,7 @@ function handleGenerateBudget() {
         <OdontogramChart
           ref="odontogramRef"
           :patient-id="patientId"
-          :mode="effectiveReadonly || !canEditChart || !canEditPlan ? 'view-only' : 'planning'"
+          :mode="canEditChart && canEditPlan ? 'planning' : 'view-only'"
           :plan-id="plan.id"
           :plan-title="plan.title || plan.plan_number"
           :highlighted-teeth-prop="highlightedTeeth"
@@ -555,9 +565,9 @@ function handleGenerateBudget() {
           <PlanTreatmentList
             :items="plan.items"
             :highlighted-items="highlightedItems"
-            :readonly="effectiveReadonly"
-            :allow-complete="(isLocked || isPaid) && !readonly && plan.status === 'active'"
-            :doctor-readonly="isPaid"
+            :readonly="!canEditPlan"
+            :allow-complete="canWritePlan && plan.status === 'active'"
+            :doctor-readonly="!canChangeDoctor"
             :plan-status="plan.status"
             :plan-professional-id="plan.assigned_professional_id ?? null"
             @item-hover="hoveredItemId = $event"
@@ -571,7 +581,7 @@ function handleGenerateBudget() {
 
           <!-- Sticky confirm-plan CTA: only in draft, adapts to whether items exist. -->
           <template
-            v-if="!readonly && isDraft && can(PERMISSIONS.treatmentPlans.confirm)"
+            v-if="canWritePlan && isDraft && can(PERMISSIONS.treatmentPlans.confirm)"
             #footer
           >
             <div class="confirm-cta">
@@ -629,16 +639,15 @@ function handleGenerateBudget() {
           />
         </UCard>
         <div
-          v-if="!readonly"
+          v-if="canSchedule || canEditPlan"
           class="grid gap-2 sm:grid-cols-2"
         >
           <UButton
-            v-if="can(PERMISSIONS.appointments.write)"
+            v-if="canSchedule"
             size="lg"
             block
             class="sm:col-span-2 min-h-12"
             icon="i-lucide-calendar-plus"
-            :disabled="plan.status !== 'active'"
             @click="emit('schedule')"
           >
             {{ t('treatmentPlans.scheduleAppointment') }}

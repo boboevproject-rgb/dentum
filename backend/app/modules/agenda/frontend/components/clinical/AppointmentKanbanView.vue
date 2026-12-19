@@ -3,6 +3,7 @@ import type { Appointment, AppointmentStatus } from '~~/app/types'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { parseWallClock } from '~~/app/utils/wallClock'
 import { errorDetail } from '~~/app/utils/error'
+import { canCompleteVisit } from '../../utils/clinicalAccess'
 
 interface Cabinet {
   id?: string
@@ -251,6 +252,7 @@ function onDragLeaveColumn(col: ColumnDef) {
 }
 
 function canDropOn(apt: Appointment, col: ColumnDef): boolean {
+  if (col.id === 'done' && !canCompleteVisit(apt.treatments, can)) return false
   if (col.statuses.includes(apt.status)) {
     // Moving inside the same column does nothing unless it's a cabinet
     // change inside "in chair".
@@ -270,7 +272,7 @@ async function onDrop(col: ColumnDef, e: DragEvent, cabinetName?: string) {
   const aptId = drag.value.appointmentId
   const apt = props.appointments.find(a => a.id === aptId)
   drag.value = null
-  if (!apt || !canWrite.value) return
+  if (!apt || !canWrite.value || !canDropOn(apt, col)) return
   if (cabinetName && inChairByCabinet.value.some(entry =>
     entry.cabinet.name === cabinetName && (entry.state === 'inactive' || entry.visits.some(a => a.id !== aptId))
   )) {

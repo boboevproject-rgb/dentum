@@ -11,6 +11,7 @@
  * click vs. the old IA.
  */
 import type { PatientExtended, TreatmentPlan, PaginatedResponse } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 interface Ctx {
   patient: PatientExtended
@@ -20,6 +21,8 @@ const props = defineProps<{ ctx: Ctx }>()
 
 const { t } = useI18n()
 const api = useApi()
+const { can } = usePermissions()
+const canCreate = computed(() => can(PERMISSIONS.treatmentPlans.write))
 
 const patientId = computed(() => props.ctx.patient.id)
 
@@ -55,7 +58,7 @@ const progress = computed(() => {
 const planHref = computed(() =>
   activePlan.value
     ? `/treatment-plans/${activePlan.value.id}?from=patient&patientId=${patientId.value}`
-    : `/patients/${patientId.value}?tab=clinical&action=createPlan`
+    : `/patients/${patientId.value}?tab=clinical&clinicalMode=plans${canCreate.value ? '&action=createPlan' : ''}`
 )
 
 const severity = computed<'neutral' | 'info' | 'success'>(() => {
@@ -101,7 +104,9 @@ const planTitle = computed(() => activePlan.value?.title || activePlan.value?.pl
     </div>
 
     <template #footer>
-      <span>{{ activePlan ? t('patientDetail.viewPlan', 'Abrir plan') : t('patientDetail.createPlan', 'Crear plan') }}</span>
+      <span v-if="activePlan">{{ t('patientDetail.viewPlan', 'Abrir plan') }}</span>
+      <span v-else-if="canCreate">{{ t('patientDetail.createPlan', 'Crear plan') }}</span>
+      <span v-else>{{ t('clinical.plans.title') }}</span>
     </template>
   </SummaryCard>
 </template>

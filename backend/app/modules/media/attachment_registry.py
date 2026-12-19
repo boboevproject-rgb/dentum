@@ -46,6 +46,8 @@ class OwnerSpec:
     owner_type: str
     resolver: PatientResolver
     label: str = ""  # Human-readable, used by docs/admin UI; optional.
+    # Linking and unlinking files also changes the owning record.
+    write_permission: str | None = None
 
 
 class AttachmentRegistry:
@@ -63,6 +65,10 @@ class AttachmentRegistry:
 
     def has(self, owner_type: str) -> bool:
         return owner_type in self._specs
+
+    def write_permission(self, owner_type: str) -> str | None:
+        spec = self._specs.get(owner_type)
+        return spec.write_permission if spec else None
 
     async def resolve_patient_id(
         self,

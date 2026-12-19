@@ -13,6 +13,7 @@ import type {
   PlanNotesGroup,
   RecentNoteEntry
 } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 /**
  * Clinical notes — owned by the `clinical_notes` module since issue #60.
@@ -27,6 +28,7 @@ import type {
  */
 export function useClinicalNotes() {
   const api = useApi()
+  const { can } = usePermissions()
   const toast = useToast()
   const { t } = useI18n()
 
@@ -86,6 +88,7 @@ export function useClinicalNotes() {
   }
 
   async function createNote(input: ClinicalNoteCreate): Promise<ClinicalNote | null> {
+    if (!can(PERMISSIONS.clinicalNotes.write)) return null
     try {
       const response = await api.post<ApiResponse<ClinicalNote>>(
         '/api/v1/clinical_notes/notes',
@@ -102,6 +105,7 @@ export function useClinicalNotes() {
   }
 
   async function updateNote(noteId: string, body: string): Promise<ClinicalNote | null> {
+    if (!can(PERMISSIONS.clinicalNotes.write)) return null
     try {
       const payload: ClinicalNoteUpdate = { body }
       const response = await api.patch<ApiResponse<ClinicalNote>>(
@@ -119,6 +123,7 @@ export function useClinicalNotes() {
   }
 
   async function deleteNote(noteId: string): Promise<boolean> {
+    if (!can(PERMISSIONS.clinicalNotes.write)) return false
     try {
       await api.del(`/api/v1/clinical_notes/notes/${noteId}`)
       toast.add({ title: t('clinicalNotes.toasts.deleted'), color: 'success' })
@@ -133,6 +138,8 @@ export function useClinicalNotes() {
   // (`GET /clinical_notes/attachments`, note-aware), while linking and
   // unlinking go to media's own endpoints.
   async function linkAttachment(input: NoteAttachmentCreate): Promise<NoteAttachment | null> {
+    if (!can(PERMISSIONS.attachments.write) || !can(PERMISSIONS.clinicalNotes.write)) return null
+    if (input.owner_type === 'plan' && !can(PERMISSIONS.treatmentPlans.write)) return null
     try {
       const response = await api.post<ApiResponse<NoteAttachment>>(
         '/api/v1/media/attachments',
@@ -146,6 +153,7 @@ export function useClinicalNotes() {
   }
 
   async function unlinkAttachment(attachmentId: string): Promise<boolean> {
+    if (!can(PERMISSIONS.attachments.write) || !can(PERMISSIONS.clinicalNotes.write)) return false
     try {
       await api.del(`/api/v1/media/attachments/${attachmentId}`)
       return true

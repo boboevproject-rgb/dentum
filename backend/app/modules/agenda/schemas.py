@@ -112,6 +112,7 @@ class AppointmentTreatmentBrief(BaseModel):
     plan_number: str | None = None
     # Completion tracking
     completed_in_appointment: bool = False
+    has_visit_note: bool = False
 
     @classmethod
     def from_appointment_treatment(cls, apt_treatment: "Any") -> "AppointmentTreatmentBrief":
@@ -158,6 +159,7 @@ class AppointmentTreatmentBrief(BaseModel):
             if planned_item and planned_item.treatment_plan
             else None,
             completed_in_appointment=apt_treatment.completed_in_appointment,
+            has_visit_note=bool(apt_treatment.notes),
         )
 
 

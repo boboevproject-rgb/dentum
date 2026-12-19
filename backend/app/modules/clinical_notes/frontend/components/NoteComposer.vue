@@ -41,10 +41,12 @@ const { uploadPhoto, uploading: uploadingPhoto } = usePhotos()
 const { uploadDocument, uploading: uploadingDoc } = useDocuments()
 const attachedDocs = ref<Document[]>([])
 
+const { can } = usePermissions()
+const canAttach = computed(() => can(PERMISSIONS.clinicalNotes.write) && can(PERMISSIONS.documents.write))
 const uploadingAttachment = computed(() => uploadingPhoto.value || uploadingDoc.value)
 
 async function onFilesSelected(event: Event) {
-  if (!props.patientId) return
+  if (!props.patientId || !canAttach.value) return
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   for (const file of files) {
@@ -82,7 +84,6 @@ function attachmentIcon(doc: Document): string {
 }
 
 const { t, te } = useI18n()
-const { can } = usePermissions()
 const { metaFor } = useNoteTypeMeta()
 const { listTemplates } = useClinicalNotes()
 
@@ -208,7 +209,7 @@ watch(category, refreshTemplates)
 
     <!-- Inline attachments (photos + documents). Only when patientId is provided. -->
     <div
-      v-if="patientId && can(PERMISSIONS.documents.write)"
+      v-if="patientId && canAttach"
       class="space-y-1"
     >
       <div

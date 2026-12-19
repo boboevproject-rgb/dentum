@@ -22,6 +22,7 @@ const { ensureLoaded: ensureModulesLoaded } = useModules()
 const activeModules = useActiveModulesState()
 const canCollect = computed(
   () => can(PERMISSIONS.payments.recordRead)
+    && can(PERMISSIONS.payments.recordWrite)
     && (activeModules.value ?? []).some(m => m.name === 'payments')
 )
 const { getCase, changeStatus, listControls, registerControl, getSettings, linkPlan, unlinkPlan, generateSchedule, getInstallments } = useOrthodontics()
@@ -32,6 +33,8 @@ const canWriteCase = computed(() => can(PERMISSIONS.orthodontics.casesWrite))
 const canPhoto = computed(() => can(PERMISSIONS.documents.write) && can(PERMISSIONS.attachments.write))
 const canAttach = computed(() => can(PERMISSIONS.attachments.read))
 const canPlans = computed(() => can(PERMISSIONS.treatmentPlans.read))
+// Installments replace pending sessions on the linked treatment plan.
+const canGenerateSchedule = computed(() => canWriteCase.value && can(PERMISSIONS.treatmentPlans.write))
 const canAgenda = computed(() => can(PERMISSIONS.appointments.read))
 
 const item = ref<OrthoCase | null>(null)
@@ -314,7 +317,7 @@ const schedValid = computed(() =>
 )
 
 async function saveSchedule() {
-  if (!schedValid.value) return
+  if (!canGenerateSchedule.value || !schedValid.value) return
   try {
     installments.value = await generateSchedule(props.caseId, {
       down_payment: schedDown.value,
@@ -472,7 +475,7 @@ watch(() => props.caseId, refresh, { immediate: true })
         </div>
         <div class="flex gap-2">
           <UButton
-            v-if="canWriteCase"
+            v-if="canGenerateSchedule"
             size="sm"
             variant="soft"
             @click="showSchedule = true"
@@ -777,6 +780,7 @@ watch(() => props.caseId, refresh, { immediate: true })
     </UModal>
 
     <UModal
+      v-if="canGenerateSchedule"
       v-model:open="showSchedule"
       :title="t('orthodontics.plan.generate')"
     >

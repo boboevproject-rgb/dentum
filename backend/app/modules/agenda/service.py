@@ -6,6 +6,7 @@ Moved from ``app.modules.clinical.service`` in Fase B.2 chunk 1.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.auth.models import ClinicMembership, User
+from app.core.auth.permissions import permission_matches
 from app.core.events import EventType, event_bus
 from app.modules.catalog.models import TreatmentCatalogItem  # noqa: F401
 from app.modules.patients.models import Patient
@@ -563,6 +565,8 @@ class AppointmentService:
         appointment: Appointment,
         data: dict,
         changed_by: UUID | None = None,
+        *,
+        permissions: Sequence[str] = (),
     ) -> Appointment:
         """Update an appointment.
 
@@ -621,6 +625,20 @@ class AppointmentService:
             if planned_item_ids and not patient_id:
                 raise ValueError("Planned treatments require a patient")
             existing_ids = {t.planned_treatment_item_id for t in appointment.treatments}
+            # Unlinking deletes the bridge itself. Its clinical data needs
+            # the same protection as editing the visit note directly.
+            for link in appointment.treatments:
+                if link.planned_treatment_item_id in planned_item_ids:
+                    continue
+                await db.refresh(link, ["notes", "completed_in_appointment"], with_for_update=True)
+                if (link.notes or link.completed_in_appointment) and not any(
+                    permission_matches("clinical_notes.notes.write", p) for p in permissions
+                ):
+                    raise PermissionError("Permission denied: clinical_notes.notes.write")
+                if link.completed_in_appointment and not any(
+                    permission_matches("treatment_plan.plans.write", p) for p in permissions
+                ):
+                    raise PermissionError("Permission denied: treatment_plan.plans.write")
             additions = [item for item in planned_item_ids if item not in existing_ids]
             if additions:
                 await AppointmentService.validate_planned_items(
@@ -673,7 +691,7 @@ class AppointmentService:
 
         if requested_status is not None and requested_status != appointment.status:
             await AppointmentService.transition(
-                db, appointment, requested_status, changed_by=changed_by
+                db, appointment, requested_status, changed_by=changed_by, permissions=permissions
             )
         else:
             await event_bus.publish(
@@ -717,6 +735,8 @@ class AppointmentService:
         to_status: str,
         changed_by: UUID | None = None,
         note: str | None = None,
+        *,
+        permissions: Sequence[str] = (),
     ) -> Appointment:
         """Transition an appointment to ``to_status``.
 
@@ -742,6 +762,16 @@ class AppointmentService:
         allowed = VALID_TRANSITIONS.get(from_status, set())
         if to_status not in allowed:
             raise InvalidTransitionError(f"Cannot transition from '{from_status}' to '{to_status}'")
+
+        # The completion event also closes marked plan items. Ordinary
+        # scheduling and visits without such items need no clinical grant.
+        if to_status == "completed" and not any(
+            permission_matches("treatment_plan.plans.write", p) for p in permissions
+        ):
+            for link in appointment.treatments:
+                await db.refresh(link, ["completed_in_appointment"], with_for_update=True)
+                if link.completed_in_appointment and link.planned_item.status != "completed":
+                    raise PermissionError("Permission denied: treatment_plan.plans.write")
 
         # Operational rule: a patient can't be "in treatment" without a
         # chair. The kanban UI forces the user to drop the card on a

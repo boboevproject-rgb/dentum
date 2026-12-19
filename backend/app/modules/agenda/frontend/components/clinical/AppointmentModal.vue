@@ -11,6 +11,7 @@ import { PERMISSIONS } from '~~/app/config/permissions'
 import { formatLocalDate, isoPartsToDateKey, parseIsoParts } from '../../utils/date'
 import { clinicToday, parseWallClock } from '~~/app/utils/wallClock'
 import { agendaDay, appointmentChanges, endTimestamp, patientChartLink, timeAfter } from '../../utils/scheduling'
+import { protectedTreatmentIds } from '../../utils/clinicalAccess'
 import { countAppointmentOverlaps } from '../../composables/countAppointmentOverlaps'
 import { errorMessage } from '~~/app/utils/error'
 
@@ -80,6 +81,7 @@ const assistants = ref<Array<{ id: string, first_name: string, last_name: string
 // One control per clinic manual channel (issue #287); null = don't send.
 const confirmationChannel = ref<NotificationChannel | null>(null)
 const selectedTreatments = ref<PlannedTreatmentItem[]>([])
+const lockedTreatmentIds = computed(() => protectedTreatmentIds(props.appointment?.treatments, can))
 const formData = reactive({
   date: '',
   startTime: '09:00',
@@ -850,6 +852,7 @@ function closeModal() {
             :key="selectedPatient.id"
             v-model="selectedTreatments"
             :patient-id="selectedPatient.id"
+            :locked-item-ids="lockedTreatmentIds"
             :preselect-plan-id="!appointment && selectedPatient.id === initialPatientId ? initialPlanId : undefined"
           />
         </section>

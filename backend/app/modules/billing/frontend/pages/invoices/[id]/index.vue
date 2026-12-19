@@ -42,6 +42,10 @@ const complianceSlotCtx = computed(() => ({
 }))
 
 const invoiceId = computed(() => route.params.id as string)
+const canCollect = computed(() =>
+  !!currentInvoice.value && canRecordPayment(currentInvoice.value)
+  && can(PERMISSIONS.billing.write) && can(PERMISSIONS.payments.recordWrite)
+)
 const comesFromPatient = computed(() => route.query.from === 'patient' && route.query.patientId)
 const backLabel = computed(() => comesFromPatient.value ? t('common.back') : t('invoice.title'))
 
@@ -225,7 +229,7 @@ async function handleVoid() {
 }
 
 function openPaymentModal() {
-  if (!currentInvoice.value) return
+  if (!canCollect.value) return
   showPaymentModal.value = true
 }
 
@@ -385,7 +389,7 @@ const primaryActions = computed<EntityAction[]>(() => {
   if (!inv) return []
   const actions: EntityAction[] = []
 
-  if (canRecordPayment(inv) && can(PERMISSIONS.billing.write)) {
+  if (canCollect.value) {
     actions.push({
       key: 'recordPayment',
       label: t('invoice.actions.recordPayment'),
@@ -993,7 +997,7 @@ function goToCreditNoteFor() {
 
     <!-- Payment Modal — shared CollectAmountModal UX, identical to BudgetCollectModal. -->
     <InvoiceCollectModal
-      v-if="currentInvoice"
+      v-if="currentInvoice && canCollect"
       v-model:open="showPaymentModal"
       :invoice-id="invoiceId"
       :invoice-number="currentInvoice.invoice_number"

@@ -28,6 +28,7 @@ const props = defineProps<{ ctx: BudgetCtx }>()
 const { t } = useI18n()
 const { currentLocale } = useLocale()
 const { can } = usePermissions()
+const canCollect = computed(() => can(PERMISSIONS.payments.recordWrite))
 const { fetchBudgetAllocations } = usePayments()
 const { format: formatCurrency } = useCurrency()
 
@@ -112,7 +113,7 @@ function handleCreated() {
           {{ t('payments.budgetCard.title') }}
         </h3>
         <UButton
-          v-if="pending > 0 && can(PERMISSIONS.payments.recordWrite)"
+          v-if="pending > 0 && canCollect"
           icon="i-lucide-wallet"
           size="sm"
           @click="showCreate = true"
@@ -120,6 +121,7 @@ function handleCreated() {
           {{ t('payments.budgetCard.collect') }}
         </UButton>
         <ModuleSlot
+          v-if="canCollect"
           name="payments.collect.actions"
           :ctx="{ budget: ctx.budget, patient: ctx.budget?.patient ?? null }"
         />
@@ -193,7 +195,7 @@ function handleCreated() {
         v-if="allocations.length === 0"
         class="text-caption text-subtle text-center border-t border-default pt-3"
       >
-        {{ t('payments.budgetCard.emptyDetailed') }}
+        {{ canCollect && pending > 0 ? t('payments.budgetCard.emptyDetailed') : t('payments.budgetCard.empty') }}
       </p>
 
       <!-- Allocations history -->
@@ -227,6 +229,7 @@ function handleCreated() {
     </div>
 
     <BudgetCollectModal
+      v-if="canCollect"
       v-model:open="showCreate"
       :budget-id="ctx.budget.id"
       :patient-id="ctx.budget.patient_id"

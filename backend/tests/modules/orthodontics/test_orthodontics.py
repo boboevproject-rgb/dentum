@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, ClinicMembership, User
-from app.core.auth.service import hash_password
+from app.core.auth.service import create_access_token, hash_password
 from app.modules.orthodontics.models import OrthoControl
 from app.modules.orthodontics.schemas import (
     OrthoCaseCreate,
@@ -241,6 +241,35 @@ async def test_plan_link_schedule_installments(
 
     reread = await OrthoCaseService.installments(db_session, test_clinic.id, case.id)
     assert len(reread["sessions"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_assistant_cannot_replace_treatment_sessions_through_orthodontics(
+    db_session: AsyncSession, test_clinic: Clinic, test_patient, client
+):
+    doc = await _professional(db_session, test_clinic.id)
+    assistant = await _professional(db_session, test_clinic.id, role="assistant")
+    case, _ = await OrthoCaseService.create(db_session, test_clinic.id, _case_data(test_patient.id))
+    plan, item = await _plan_with_item(db_session, test_clinic.id, test_patient.id, doc.id)
+    await OrthoCaseService.link_plan(db_session, test_clinic.id, case.id, plan.id, item.id)
+    await db_session.commit()
+
+    path = f"/api/v1/orthodontics/cases/{case.id}"
+    data = {"down_payment": 200, "months": 2, "monthly_amount": 500}
+    staff_headers = {"Authorization": f"Bearer {create_access_token(assistant.id)}"}
+    denied = await client.post(f"{path}/schedule", headers=staff_headers, json=data)
+    assert denied.status_code == 403, denied.text
+    assert "treatment_plan.plans.write" in denied.json()["message"]
+    viewed = await client.get(f"{path}/installments", headers=staff_headers)
+    assert viewed.status_code == 200, viewed.text
+    assert viewed.json()["data"]["pending_count"] == 1
+    saved = await client.post(
+        f"{path}/schedule",
+        headers={"Authorization": f"Bearer {create_access_token(doc.id)}"},
+        json=data,
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["data"]["pending_count"] == 3
 
 
 @pytest.mark.asyncio

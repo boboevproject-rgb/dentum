@@ -44,5 +44,6 @@ def register() -> None:
             owner_type="plan_item",
             resolver=_resolve_plan_item,
             label="Tratamiento del plan",
+            write_permission="treatment_plan.plans.write",
         )
     )

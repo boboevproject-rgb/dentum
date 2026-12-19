@@ -501,6 +501,7 @@ function handleRefunded() {
     </div>
 
     <PaymentCreateModal
+      v-if="canCollect"
       v-model:open="showCobrar"
       :default-patient-id="ctx.patientId"
       :default-patient-name="patientFullName"
@@ -519,7 +520,7 @@ function handleRefunded() {
     />
 
     <PaymentReallocateModal
-      v-if="reallocateTarget"
+      v-if="canCollect && reallocateTarget"
       v-model:open="showReallocate"
       :payment-id="reallocateTarget.id"
       :patient-id="ctx.patientId"

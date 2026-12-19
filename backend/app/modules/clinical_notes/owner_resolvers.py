@@ -97,12 +97,18 @@ def register() -> None:
     for spec in (
         OwnerSpec(owner_type="patient", resolver=_resolve_patient, label="Paciente"),
         OwnerSpec(owner_type="treatment", resolver=_resolve_treatment, label="Tratamiento"),
-        OwnerSpec(owner_type="plan", resolver=_resolve_plan, label="Plan de tratamiento"),
+        OwnerSpec(
+            owner_type="plan",
+            resolver=_resolve_plan,
+            label="Plan de tratamiento",
+            write_permission="treatment_plan.plans.write",
+        ),
         OwnerSpec(owner_type="appointment", resolver=_resolve_appointment, label="Cita"),
         OwnerSpec(
             owner_type="clinical_note",
             resolver=_resolve_clinical_note,
             label="Nota clínica",
+            write_permission="clinical_notes.notes.write",
         ),
     ):
         attachment_registry.register(spec)

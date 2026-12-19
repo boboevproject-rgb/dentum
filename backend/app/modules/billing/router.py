@@ -896,6 +896,7 @@ async def apply_payment_to_invoice(
     payload: InvoicePaymentApply,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("billing.write"))],
+    _payment: Annotated[None, Depends(require_permission("payments.record.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[InvoicePaymentResponse]:
     """Create a Payment and impute it to this invoice atomically.

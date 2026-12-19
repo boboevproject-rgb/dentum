@@ -106,6 +106,7 @@ const completedItems = computed(() =>
 )
 
 function emitReorder() {
+  if (props.readonly) return
   // Build full ordering: pending (reordered) first, completed last (original order).
   const ids = [
     ...localPending.value.map(i => i.id),
@@ -126,7 +127,7 @@ function moveItem(index: number, delta: -1 | 1) {
 }
 
 function handleKeydown(e: KeyboardEvent, index: number) {
-  if (!e.altKey) return
+  if (props.readonly || !e.altKey) return
   if (e.key === 'ArrowUp') {
     e.preventDefault()
     moveItem(index, -1)
@@ -218,7 +219,7 @@ const { format: formatCurrency } = useCurrency()
   <div class="space-y-[var(--density-gap,0.5rem)]">
     <!-- Empty state: guided 3-step onboarding for draft plans; plain text otherwise. -->
     <div
-      v-if="items.length === 0 && planStatus === 'draft'"
+      v-if="items.length === 0 && planStatus === 'draft' && !readonly"
       class="empty-draft-guide"
     >
       <div class="empty-draft-title">
@@ -276,13 +277,13 @@ const { format: formatCurrency } = useCurrency()
       <div
         v-for="(item, index) in localPending"
         :key="item.id"
-        tabindex="0"
-        class="plan-item p-[var(--density-card-padding-y,0.75rem)_var(--density-card-padding-x,0.75rem)] rounded-token-md border transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+        :tabindex="readonly ? undefined : 0"
+        class="plan-item p-[var(--density-card-padding-y,0.75rem)_var(--density-card-padding-x,0.75rem)] rounded-token-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
         :class="{
           'alert-surface-warning border-transparent': isHighlighted(item.id),
           'bg-surface border-default': !isHighlighted(item.id)
         }"
-        :aria-label="t('clinical.plans.reorderHint')"
+        :aria-label="readonly ? undefined : t('clinical.plans.reorderHint')"
         @mouseenter="emit('item-hover', item.id)"
         @mouseleave="emit('item-hover', null)"
         @keydown="handleKeydown($event, index)"
@@ -465,6 +466,7 @@ const { format: formatCurrency } = useCurrency()
 
     <!-- Completion nudge — prompt for a clinical note before flipping the item to completed -->
     <CompletionNudgeModal
+      v-if="completeEnabled"
       :open="showConfirmModal"
       :item="itemToComplete"
       @update:open="showConfirmModal = $event"

@@ -169,8 +169,15 @@ async def _update_appointment_status(
         return {"error": "not_found"}
     try:
         appt = await AppointmentService.transition(
-            ctx.db, appt, params.to_status, changed_by=ctx.supervisor_id, note=params.note
+            ctx.db,
+            appt,
+            params.to_status,
+            changed_by=ctx.supervisor_id,
+            note=params.note,
+            permissions=ctx.permissions,
         )
+    except PermissionError as exc:
+        return {"error": "permission_denied", "detail": str(exc)}
     except AlreadyInStateError:
         return {"error": "already_in_state", "status": appt.status}
     except InvalidTransitionError:

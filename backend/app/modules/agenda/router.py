@@ -5,9 +5,8 @@ Mounts at ``/api/v1/agenda/*``. Appointments use the
 (Etapa B.2 chunk 3 gave them their own table and namespace; they no
 longer gate on ``admin.clinic.write``).
 
-One route gates outside this module's namespace on purpose: the
-visit-note PATCH on ``/appointment-treatments/{id}`` requires
-``clinical_notes.notes.write`` — see its docstring and issue #60.
+Visit notes and plan completion also require the corresponding clinical
+permissions, including when a scheduling change would mutate those records.
 """
 
 from datetime import date as date_type
@@ -22,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.auth.models import ClinicMembership, User
+from app.core.auth.rbac import granted_permissions_for
 from app.core.auth.router import limiter
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
@@ -302,7 +302,10 @@ async def update_appointment(
             appointment,
             data.model_dump(exclude_unset=True),
             changed_by=ctx.user_id,
+            permissions=await granted_permissions_for(db, ctx.clinic_id, ctx.role),
         )
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -364,8 +367,15 @@ async def transition_appointment(
         )
     try:
         await AppointmentService.transition(
-            db, appointment, data.to_status, changed_by=ctx.user_id, note=data.note
+            db,
+            appointment,
+            data.to_status,
+            changed_by=ctx.user_id,
+            note=data.note,
+            permissions=await granted_permissions_for(db, ctx.clinic_id, ctx.role),
         )
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except AlreadyInStateError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

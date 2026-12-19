@@ -271,6 +271,8 @@ async def generate_schedule(
     data: OrthoScheduleCreate,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("orthodontics.cases.write"))],
+    # Replaces the pending sessions of the linked treatment plan.
+    _plan: Annotated[None, Depends(require_permission("treatment_plan.plans.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[OrthoInstallmentsResponse]:
     try:

@@ -50,8 +50,8 @@ class ClinicalNotesModule(BaseModule):
             "admin": ["*"],
             "dentist": ["notes.read", "notes.write"],
             "hygienist": ["notes.read", "notes.write"],
-            "assistant": ["notes.read", "notes.write"],
-            "receptionist": ["notes.read", "notes.write"],
+            "assistant": ["notes.read"],
+            "receptionist": ["notes.read"],
         },
         "frontend": {
             "layer_path": "frontend",

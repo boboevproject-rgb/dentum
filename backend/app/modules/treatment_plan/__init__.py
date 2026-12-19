@@ -58,20 +58,8 @@ class TreatmentPlanModule(BaseModule):
             "admin": ["*"],
             "dentist": ["*"],
             "hygienist": ["plans.read"],
-            "assistant": [
-                "plans.read",
-                "plans.write",
-            ],
-            # Reception drives the bandeja de planes: read + write notes
-            # + close (terminal transitions tied to patient outcomes) +
-            # reactivate (welcoming a returning patient back to draft).
-            # Confirm stays with the doctor.
-            "receptionist": [
-                "plans.read",
-                "plans.write",
-                "plans.close",
-                "plans.reactivate",
-            ],
+            "assistant": ["plans.read"],
+            "receptionist": ["plans.read"],
         },
         "frontend": {
             "layer_path": "frontend",

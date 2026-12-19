@@ -23,8 +23,8 @@ Declared in the module manifest
 | admin         | `*`                          | Full control over all clinical notes. |
 | dentist       | `notes.read`, `notes.write`  | Read and write administrative, diagnosis, treatment, and plan notes. |
 | hygienist     | `notes.read`, `notes.write`  | Read and record clinical notes for hygiene procedures and patient visits. |
-| assistant     | `notes.read`, `notes.write`  | Read and record notes chairside or administrative notes. |
-| receptionist  | `notes.read`, `notes.write`  | Read and record administrative notes and patient communication logs. |
+| assistant     | `notes.read`                 | Read notes and their attachments. Creation, changes and deletion require `notes.write`. |
+| receptionist  | `notes.read`                 | Read notes and their attachments. Creation, changes and deletion require `notes.write`. |
 
 See `backend/app/core/auth/permissions.py` for the canonical role
 table.

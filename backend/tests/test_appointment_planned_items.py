@@ -20,10 +20,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, ClinicMembership, User
-from app.core.auth.service import hash_password
+from app.core.auth.service import create_access_token, hash_password
+from app.modules.agenda.models import Cabinet
 from app.modules.agenda.service import AppointmentService
 from app.modules.odontogram.models import Treatment
 from app.modules.patients.models import Patient
@@ -220,3 +222,95 @@ async def test_inserting_treatment_preserves_other_visit_notes(db_session: Async
     assert updated.treatments[1].id == original.id
     assert updated.treatments[1].notes == "Keep the note"
     assert updated.treatments[1].completed_in_appointment
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["receptionist", "assistant"])
+async def test_scheduling_cannot_erase_visit_notes_or_complete_plan_items(
+    db_session: AsyncSession, client: AsyncClient, role: str
+) -> None:
+    clinic_id, dentist_id, patient_id = await _mkclinic(
+        db_session, name="Visit Permissions", tax_id=f"B{uuid4().int % 10**8:08d}"
+    )
+    staff = User(
+        email=f"{role}-{uuid4().hex[:8]}@test.clinic",
+        password_hash="unused",
+        first_name="Staff",
+        last_name="Member",
+        is_active=True,
+    )
+    cabinet = Cabinet(clinic_id=clinic_id, name="Room A", color="#335577")
+    db_session.add_all([staff, cabinet])
+    await db_session.flush()
+    db_session.add(ClinicMembership(user_id=staff.id, clinic_id=clinic_id, role=role))
+    noted, marked, plain = [
+        await _mkitem(db_session, clinic_id, dentist_id, patient_id, plan_status="active")
+        for _ in range(3)
+    ]
+    await db_session.commit()
+
+    staff_headers = {"Authorization": f"Bearer {create_access_token(staff.id)}"}
+    dentist_headers = {"Authorization": f"Bearer {create_access_token(dentist_id)}"}
+    created = await client.post(
+        "/api/v1/agenda/appointments",
+        headers=staff_headers,
+        json={
+            "professional_id": str(dentist_id),
+            "patient_id": str(patient_id),
+            "cabinet_id": str(cabinet.id),
+            "start_time": "2026-09-07T08:00:00Z",
+            "end_time": "2026-09-07T08:20:00Z",
+            "planned_item_ids": [str(i.id) for i in (noted, marked, plain)],
+        },
+    )
+    assert created.status_code == 201, created.text
+    visit = created.json()["data"]
+    path = f"/api/v1/agenda/appointments/{visit['id']}"
+    for status in ("checked_in", "in_treatment"):
+        response = await client.post(
+            f"{path}/transitions", headers=staff_headers, json={"to_status": status}
+        )
+        assert response.status_code == 200, response.text
+
+    for row, change in zip(
+        visit["treatments"][:2],
+        [{"notes": "Dentist note"}, {"completed_in_appointment": True}],
+        strict=True,
+    ):
+        link_path = f"/api/v1/agenda/appointment-treatments/{row['id']}"
+        denied = await client.patch(link_path, headers=staff_headers, json=change)
+        assert denied.status_code == 403
+        saved = await client.patch(link_path, headers=dentist_headers, json=change)
+        assert saved.status_code == 200, saved.text
+
+    # Either protected row must survive removing or replacing the selection.
+    for keep in (noted, marked):
+        denied = await client.put(
+            path, headers=staff_headers, json={"planned_item_ids": [str(keep.id)]}
+        )
+        assert denied.status_code == 403, denied.text
+    # Dropping the unmarked link and reordering the rest remains ordinary scheduling.
+    updated = await client.put(
+        path, headers=staff_headers, json={"planned_item_ids": [str(marked.id), str(noted.id)]}
+    )
+    assert updated.status_code == 200, updated.text
+    rows = updated.json()["data"]["treatments"]
+    assert rows[0]["completed_in_appointment"]
+    assert rows[1]["has_visit_note"]
+    assert "Dentist note" not in updated.text
+
+    denied = await client.put(path, headers=staff_headers, json={"status": "completed"})
+    assert denied.status_code == 403
+    denied = await client.post(
+        f"{path}/transitions", headers=staff_headers, json={"to_status": "completed"}
+    )
+    assert denied.status_code == 403
+    await db_session.refresh(marked)
+    assert marked.status == "pending"
+    completed = await client.post(
+        f"{path}/transitions", headers=dentist_headers, json={"to_status": "completed"}
+    )
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["data"]["status"] == "completed"
+    await db_session.refresh(marked)
+    assert marked.status == "completed"

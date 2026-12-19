@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
+from app.core.auth.rbac import has_permission_for
 from app.core.events import event_bus
 from app.core.events.types import EventType
 from app.core.pdf_locales import PDF_LOCALE_PATTERN
@@ -47,6 +48,18 @@ from .service import (
 from .workflow import BudgetWorkflowError, BudgetWorkflowService
 
 router = APIRouter()
+
+
+async def _require_linked_plan_write(
+    budget_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    """Staff transitions also update a linked plan via transactional events."""
+    permission = "treatment_plan.plans.write"
+    if not await has_permission_for(db, ctx.clinic_id, ctx.role, permission):
+        if await lookup_linked_plan(db, ctx.clinic_id, budget_id) is not None:
+            raise HTTPException(status_code=403, detail=f"Permission denied: {permission}")
 
 
 # ============================================================================
@@ -368,6 +381,7 @@ async def accept_budget(
     request: Request,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("budget.write"))],
+    _plan: Annotated[None, Depends(_require_linked_plan_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[BudgetResponse]:
     """Accept entire budget with signature.
@@ -404,6 +418,7 @@ async def reject_budget(
     request: Request,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("budget.write"))],
+    _plan: Annotated[None, Depends(_require_linked_plan_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[BudgetResponse]:
     """Reject a budget."""
@@ -439,6 +454,7 @@ async def cancel_budget(
     data: BudgetCancelRequest,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("budget.write"))],
+    _plan: Annotated[None, Depends(_require_linked_plan_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[BudgetResponse]:
     """Cancel a budget."""
@@ -484,6 +500,7 @@ async def renegotiate_budget(
     budget_id: UUID,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("budget.renegotiate"))],
+    _plan: Annotated[None, Depends(_require_linked_plan_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[BudgetResponse]:
     """Cancel a sent budget so reception can edit the plan and reissue.
@@ -511,6 +528,7 @@ async def accept_budget_in_clinic(
     request: Request,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("budget.accept_in_clinic"))],
+    _plan: Annotated[None, Depends(_require_linked_plan_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[BudgetResponse]:
     """Reception captures patient acceptance with optional tablet signature."""
@@ -543,6 +561,7 @@ async def resend_budget(
     budget_id: UUID,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("budget.write"))],
+    _plan: Annotated[None, Depends(_require_linked_plan_write)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[BudgetResponse]:
     """Clone a finished (rejected/expired/cancelled) budget to a

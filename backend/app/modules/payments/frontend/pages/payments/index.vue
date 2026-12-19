@@ -19,6 +19,7 @@ definePageMeta({ middleware: 'auth' })
 const { t, locale } = useI18n()
 const api = useApi()
 const { can } = usePermissions()
+const canCollect = computed(() => can(PERMISSIONS.payments.recordWrite))
 // Passed as `ctx.clinic` to `payments.list.row.meta` — the shape the
 // country-gated slots (india_gst / verifactu / razorpay) already expect.
 const { currentClinic } = useClinic()
@@ -260,11 +261,12 @@ function formatDate(s: string | undefined): string {
       <template #actions>
         <!-- Gateway modules add their own "Collect via …" action here (#365). -->
         <ModuleSlot
+          v-if="canCollect"
           name="payments.collect.actions"
           :ctx="{}"
         />
         <UButton
-          v-if="can(PERMISSIONS.payments.recordWrite)"
+          v-if="canCollect"
           color="primary"
           icon="i-lucide-plus"
           @click="showCreate = true"
@@ -336,7 +338,7 @@ function formatDate(s: string | undefined): string {
           :title="t('payments.list.empty')"
         >
           <template
-            v-if="!activeFilterCount && !filters.q && can(PERMISSIONS.payments.recordWrite)"
+            v-if="!activeFilterCount && !filters.q && canCollect"
             #actions
           >
             <UButton
@@ -493,6 +495,7 @@ function formatDate(s: string | undefined): string {
     </DataListLayout>
 
     <PaymentCreateModal
+      v-if="canCollect"
       v-model:open="showCreate"
       @created="handleCreated"
     />

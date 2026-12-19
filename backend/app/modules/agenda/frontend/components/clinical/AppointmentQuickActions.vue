@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { clinicToday } from '~~/app/utils/wallClock'
+import { canCompleteVisit } from '../../utils/clinicalAccess'
 import type { Appointment } from '~~/app/types'
 import type { TransitionDescriptor } from '../../composables/useAppointmentStatus'
 
@@ -43,13 +44,14 @@ const canCheckin = computed(
 // the dropdown path and the kanban drag-drop path.
 const completionFollowup = useCompletionFollowup()
 
-const transitions = computed(() => nextTransitions(props.appointment.status))
+const transitions = computed(() => nextTransitions(props.appointment.status)
+  .filter(tr => tr.to !== 'completed' || canCompleteVisit(props.appointment.treatments, can)))
 const primaryAction = computed(() => {
   if (!props.primary || !canWrite.value) return
   if (props.appointment.start_time.slice(0, 10) > clinicToday(currentClinic.value?.timezone)) {
     return transitions.value.find(tr => tr.to === 'confirmed')
   }
-  return transitions.value[0]
+  return transitions.value.find(tr => !tr.destructive)
 })
 
 function choose(tr: TransitionDescriptor) {
@@ -91,7 +93,7 @@ function dropdownItems() {
 }
 
 async function runTransition(tr: TransitionDescriptor, note?: string) {
-  if (!canWrite.value || isBusy.value) return
+  if (!canWrite.value || isBusy.value || !transitions.value.some(item => item.to === tr.to)) return
   isBusy.value = true
   try {
     if (tr.to === 'in_treatment' && !props.appointment.cabinet_id) {

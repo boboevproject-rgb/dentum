@@ -285,7 +285,7 @@ watch([() => route.query.action, canWrite], async ([action, allowed]) => {
       {{ t('clinicalNotes.feed.filterStatus', { n: activeGroupCount, total: FILTER_GROUPS.length }) }}
     </p>
 
-    <div v-if="composerOpen">
+    <div v-if="composerOpen && canWrite">
       <NoteComposer
         :key="editingId || 'new'"
         :note-type="editingId
