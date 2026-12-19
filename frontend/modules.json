@@ -73,7 +73,8 @@
       "path": "/module_layers/agenda/frontend",
       "routes": [
         "/appointments",
-        "/p/check-in/:token"
+        "/p/check-in/:token",
+        "/settings/ai-reception"
       ]
     },
     {

@@ -499,7 +499,10 @@ class AppointmentService:
         try:
             await db.flush()
         except IntegrityError:
-            await db.rollback()
+            # The receptionist handles a lost slot inside a savepoint.
+            # Its caller still needs to keep the incoming message and lock.
+            if not db.in_nested_transaction():
+                await db.rollback()
             raise
 
         db.add(

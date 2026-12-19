@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.core.plugins import BaseModule
+from app.core.scheduling import ScheduledJob
 
 from .models import (
     Appointment,
@@ -10,6 +11,7 @@ from .models import (
     AppointmentStatusEvent,
     Cabinet,
 )
+from .reception.models import ReceptionEvent, ReceptionSettings, ReceptionThread
 from .router import router
 
 
@@ -66,6 +68,9 @@ class AgendaModule(BaseModule):
             Appointment,
             AppointmentStatusEvent,
             AppointmentCabinetEvent,
+            ReceptionSettings,
+            ReceptionThread,
+            ReceptionEvent,
         ]
 
     def get_router(self) -> APIRouter:
@@ -77,6 +82,19 @@ class AgendaModule(BaseModule):
             "appointments.write",
             "cabinets.read",
             "cabinets.write",
+        ]
+
+    def get_scheduled_jobs(self) -> list[ScheduledJob]:
+        from .reception.inbox import maintain
+
+        return [
+            ScheduledJob(
+                id="agenda_reception_inbox",
+                func=maintain,
+                trigger="interval",
+                trigger_args={"seconds": 30},
+                name="Deliver pending reception replies",
+            )
         ]
 
     def get_tools(self) -> list:

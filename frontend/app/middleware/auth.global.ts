@@ -1,11 +1,10 @@
 const SETUP_PATH = '/setup'
 
-// Module-level cache. The system can only flip from uninitialized → initialized
-// (never back), so once we've seen `true` we stop asking the backend.
-let systemInitialized: boolean | null = null
-
 async function isSystemInitialized(): Promise<boolean> {
-  if (systemInitialized === true) return true
+  // Carry the SSR result into hydration. A new browser visit must not
+  // wait on a second round trip before enabling the login button.
+  const initialized = useState('system:initialized', () => false)
+  if (initialized.value) return true
   const config = useRuntimeConfig()
   const baseURL = import.meta.server ? config.apiBaseUrlServer : config.public.apiBaseUrl
   try {
@@ -13,13 +12,13 @@ async function isSystemInitialized(): Promise<boolean> {
       '/api/v1/auth/setup/status',
       { baseURL }
     )
-    systemInitialized = res.data.initialized
+    initialized.value = res.data.initialized
   } catch {
     // Backend unreachable: don't trap the user on /setup — assume initialized
     // so they land on /login and hit the normal error path there.
-    systemInitialized = true
+    return true
   }
-  return systemInitialized
+  return initialized.value
 }
 
 export default defineNuxtRouteMiddleware(async (to) => {

@@ -270,3 +270,24 @@ jobs:
             echo "- Server: https://dentum.online"
             echo "- Verified: backend/frontend/docs health, API readiness, site, and docs routes"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Measure cold HTTPS requests from the runner
+        if: success() && steps.tip.outputs.publish == 'true'
+        shell: bash
+        run: |
+          # The activation step checks readiness from the server. Measure
+          # a different network path here, without sending session cookies.
+          {
+            echo "## External response times in seconds"
+            echo "| Path | HTTP | DNS | TCP | TLS | Request to first byte | Total |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            for path in /health/ready / /login; do
+              if result="$(curl --silent --show-error --compressed --fail --max-time 20 \
+                --output /dev/null --write-out '%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}' \
+                "https://dentum.online${path}")"; then
+                echo "$path $result" | awk '{printf "| %s | %s | %.3f | %.3f | %.3f | %.3f | %.3f |\n", $1,$2,$3,$4-$3,$5-$4,$6-$5,$7}'
+              else
+                echo "| $path | failed | — | — | — | — | — |"
+              fi
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"

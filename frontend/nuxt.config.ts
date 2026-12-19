@@ -130,6 +130,10 @@ export default defineNuxtConfig({
   },
   srcDir: 'app',
 
+  routeRules: {
+    '/models/dentum-molar.webp': { headers: { 'cache-control': 'public, max-age=86400, stale-while-revalidate=604800' } }
+  },
+
   // Restart dev server when the backend rewrites `modules.json` on
   // module install/uninstall. `extends` is evaluated once at config
   // boot, so a layer added after Nuxt started is invisible until
@@ -169,6 +173,15 @@ export default defineNuxtConfig({
           'vue-draggable-plus': ['../node_modules/vue-draggable-plus']
         }
       }
+    }
+  },
+
+  hooks: {
+    'build:manifest'(manifest) {
+      // Nuxt otherwise prefetches hundreds of optional module chunks on
+      // guest pages. Keep the preloads for the current route and let the
+      // router fetch other screens when the user navigates to them.
+      for (const resource of Object.values(manifest)) resource.prefetch = false
     }
   },
 

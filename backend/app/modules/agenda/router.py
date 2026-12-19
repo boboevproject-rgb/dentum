@@ -36,6 +36,7 @@ from .checkin import (
 )
 from .kanban_service import KanbanDayService
 from .models import Appointment
+from .reception.router import router as reception_router
 from .schemas import (
     AppointmentAssistantBrief,
     AppointmentCabinetAssignment,
@@ -65,6 +66,7 @@ from .service import (
 from .tz import safe_zone
 
 router = APIRouter()
+router.include_router(reception_router)
 
 
 def _localize(response: AppointmentResponse, ctx: ClinicContext) -> AppointmentResponse:

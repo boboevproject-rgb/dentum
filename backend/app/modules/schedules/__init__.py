@@ -14,7 +14,11 @@ that falls back to the legacy 08:00–21:00 bounds when the module is
 uninstalled.
 """
 
+from datetime import date
+from uuid import UUID
+
 from fastapi import APIRouter
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.plugins import BaseModule
 
@@ -97,6 +101,15 @@ class SchedulesModule(BaseModule):
 
     def get_router(self) -> APIRouter:
         return router
+
+    @staticmethod
+    async def availability(
+        db: AsyncSession, clinic_id: UUID, start: date, end: date, professional_id: UUID
+    ):
+        """Expose opening windows to agenda without a reverse module dependency."""
+        from .services.availability import AvailabilityService
+
+        return await AvailabilityService.resolve(db, clinic_id, start, end, professional_id)
 
     def get_permissions(self) -> list[str]:
         return [
