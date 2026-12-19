@@ -542,6 +542,7 @@ export interface TreatmentCreate {
  *  surfaces on every tooth of the treatment (single-tooth surface
  *  treatments like fillings) and triggers a price/duration recompute. */
 export interface TreatmentUpdate {
+  catalog_item_id?: string
   status?: TreatmentStatus
   notes?: string
   surfaces?: Surface[]

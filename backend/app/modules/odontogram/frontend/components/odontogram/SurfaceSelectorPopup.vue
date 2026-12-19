@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type { Surface, TreatmentStatus, TreatmentType } from '~~/app/types'
+import type { Surface, Treatment, TreatmentStatus, TreatmentType, TreatmentUpdate } from '~~/app/types'
+import { getTreatmentDisplayName } from '~~/app/utils/treatmentView'
+import { correctableDiagnosis, diagnosisChanges } from '../clinical/diagnosisReview'
 import { getOcclusalPath, getLateralPath, isUpperTooth, getToothTransform, TREATMENT_COLORS } from './ToothSVGPaths'
 import { getToothNameKey, getToothPositionKeys } from '~~/app/config/odontogramConstants'
 
@@ -9,6 +11,9 @@ const props = defineProps<{
   treatmentType: TreatmentType
   status: TreatmentStatus
   diagnosisMode?: boolean
+  diagnoses?: Treatment[]
+  focusDiagnosis?: boolean
+  readonly?: boolean
   saving?: boolean
 }>()
 
@@ -19,13 +24,89 @@ const emit = defineEmits<{
   'update:open': [value: boolean]
   'confirm': [surfaces: Surface[]]
   'cancel': []
+  'update-diagnosis': [id: string, data: TreatmentUpdate]
+  'delete-diagnosis': [id: string]
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const { currentClinic } = useClinicState()
+const { treatments: catalog } = useTreatmentCatalog()
 
 // Selected surfaces
 const selectedSurfaces = ref<Surface[]>([])
 const diagnosisStep = ref(false)
+const editing = ref<Treatment | null>(null)
+const removing = ref<Treatment | null>(null)
+const notes = ref('')
+const detailsOnly = computed(() => props.diagnosisMode && !editing.value && (props.focusDiagnosis || props.readonly))
+const toothLabel = computed(() => props.toothNumber
+  ? t('odontogram.tooth') + ' ' + props.toothNumber
+  : t('clinical.diagnosis.generalConditions'))
+const diagnosisTitle = computed(() => {
+  if (removing.value) return t('clinical.diagnosis.removeTitle')
+  if (editing.value) return t('clinical.diagnosis.editTitle')
+  if (detailsOnly.value || (!diagnosisStep.value && props.diagnoses?.length)) return t('clinical.diagnosis.registeredConditions')
+  return diagnosisStep.value ? t('odontogram.selectSurfaces') : t('clinical.diagnosis.selectDiagnosis')
+})
+const recorded = computed(() => new Intl.DateTimeFormat(locale.value, {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: currentClinic.value?.timezone || undefined
+}))
+
+function diagnosisName(row: Treatment) {
+  return getTreatmentDisplayName({ ...row, treatment_type: row.clinical_type }, locale.value, t)
+}
+
+function diagnosisDate(row: Treatment) {
+  const when = Date.parse(row.recorded_at)
+  return Number.isFinite(when) ? recorded.value.format(when) : ''
+}
+
+function diagnosisSurfaces(row: Treatment) {
+  return row.teeth.find(member => member.tooth_number === props.toothNumber)?.surfaces || []
+}
+
+const selectedName = computed(() => {
+  const item = catalog.value.find(entry => entry.id === selectedCatalogItemId.value)
+  if (item) return item.names[locale.value] || item.names.ru || item.names.en || item.internal_code
+  if (editing.value && editing.value.clinical_type === selectedTreatment.value) return diagnosisName(editing.value)
+  return selectedTreatment.value ? t('odontogram.treatments.types.' + selectedTreatment.value, selectedTreatment.value) : ''
+})
+
+function matchesSelected(row: Treatment) {
+  return selectedCatalogItemId.value && row.catalog_item_id
+    ? row.catalog_item_id === selectedCatalogItemId.value
+    : row.clinical_type === selectedTreatment.value
+}
+
+function matchesSelection(row: Treatment) {
+  const surfaces = diagnosisSurfaces(row)
+  return matchesSelected(row) && surfaces.length === selectedSurfaces.value.length
+    && surfaces.every(s => selectedSurfaces.value.includes(s))
+}
+
+const duplicate = computed(() => {
+  // Older records may already repeat. Allow correcting their notes in place.
+  if (editing.value && matchesSelection(editing.value)) return undefined
+  return props.diagnoses?.find(matchesSelection)
+})
+
+function editDiagnosis(row: Treatment) {
+  if (props.saving || props.readonly || !correctableDiagnosis(row)) return
+  editing.value = row
+  selectedTreatment.value = row.clinical_type
+  selectedCatalogItemId.value = row.catalog_item_id ?? null
+  selectedSurfaces.value = [...diagnosisSurfaces(row)]
+  notes.value = row.notes ?? ''
+  diagnosisStep.value = true
+}
+
+function confirmDeletion() {
+  if (!removing.value || props.saving || props.readonly) return
+  emit('delete-diagnosis', removing.value.id)
+}
+
+const invalidReplacement = computed(() => !!editing.value && !selectedCatalogItemId.value
+  && selectedTreatment.value !== editing.value.clinical_type)
 
 // All surfaces
 const allSurfaces: Surface[] = ['M', 'D', 'O', 'V', 'L']
@@ -169,7 +250,13 @@ function getSurfaceOpacity(surface: Surface): number {
 function handleConfirm() {
   if (props.saving) return
   if (props.diagnosisMode) {
-    if (selectedTreatment.value) emit('confirm', [...selectedSurfaces.value])
+    if (props.readonly || !selectedTreatment.value || duplicate.value || invalidReplacement.value) return
+    if (editing.value) {
+      emit('update-diagnosis', editing.value.id,
+        diagnosisChanges(editing.value, notes.value, selectedSurfaces.value, selectedCatalogItemId.value))
+    } else {
+      emit('confirm', [...selectedSurfaces.value])
+    }
   } else if (selectedSurfaces.value.length > 0) {
     emit('confirm', [...selectedSurfaces.value])
   }
@@ -197,6 +284,9 @@ function continueToSurfaceSelection() {
 // Reset when opening
 watch(() => props.open, (isOpen) => {
   if (isOpen) {
+    editing.value = null
+    removing.value = null
+    notes.value = ''
     selectedSurfaces.value = []
     diagnosisStep.value = false
     if (props.diagnosisMode) {
@@ -211,7 +301,7 @@ watch(() => props.open, (isOpen) => {
   <UModal
     :open="open"
     :dismissible="!saving"
-    :title="t('odontogram.tooth') + ' ' + toothNumber"
+    :title="toothLabel"
     :ui="{ content: 'sm:max-w-2xl', footer: 'p-3 sm:p-4' }"
     @update:open="handleCancel"
   >
@@ -228,17 +318,15 @@ watch(() => props.open, (isOpen) => {
         </div>
         <div>
           <h3 class="text-base font-semibold">
-            {{ diagnosisMode && !diagnosisStep
-              ? t('clinical.diagnosis.selectDiagnosis', 'Выберите диагноз')
-              : t('odontogram.selectSurfaces') }}
+            {{ diagnosisMode ? diagnosisTitle : t('odontogram.selectSurfaces') }}
           </h3>
           <p class="text-caption text-subtle">
             <!-- Before a diagnosis is picked treatmentType is only the chart's
                  placeholder default, so name just the tooth. -->
             <template v-if="!diagnosisMode || selectedTreatment">
-              {{ t(`odontogram.treatments.types.${treatmentType}`) }} -
+              {{ diagnosisMode ? selectedName : t(`odontogram.treatments.types.${treatmentType}`) }} ·
             </template>
-            {{ t('odontogram.tooth') }} {{ toothNumber }}
+            {{ toothLabel }}
           </p>
         </div>
       </div>
@@ -246,8 +334,98 @@ watch(() => props.open, (isOpen) => {
 
     <template #body>
       <div class="surface-selector">
+        <div
+          v-if="diagnosisMode && diagnoses?.length && !editing"
+          role="status"
+          data-testid="existing-diagnoses"
+          class="min-w-0 space-y-2"
+        >
+          <article
+            v-for="row in removing ? [removing] : diagnoses"
+            :key="row.id"
+            class="rounded-xl border p-3 min-w-0"
+            :class="removing ? 'border-error' : matchesSelected(row) ? 'border-primary bg-primary/5' : 'border-default bg-elevated/50'"
+            data-testid="recorded-diagnosis"
+          >
+            <div class="flex flex-wrap items-start gap-2 justify-between">
+              <div class="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">
+                <p class="text-sm font-semibold text-default">
+                  {{ diagnosisName(row) }}
+                </p>
+                <p class="mt-1 text-caption text-muted">
+                  {{ diagnosisDate(row) }}
+                  <template v-if="row.performed_by_name">
+                    · {{ row.performed_by_name }}
+                  </template>
+                </p>
+              </div>
+              <div
+                v-if="!readonly && !removing && correctableDiagnosis(row)"
+                class="flex flex-wrap gap-2"
+              >
+                <UButton
+                  icon="i-lucide-pencil"
+                  variant="outline"
+                  data-testid="edit-diagnosis"
+                  :disabled="saving"
+                  @click="editDiagnosis(row)"
+                >
+                  {{ t('actions.edit') }}
+                </UButton>
+                <UButton
+                  icon="i-lucide-trash-2"
+                  color="error"
+                  variant="ghost"
+                  data-testid="remove-diagnosis"
+                  :disabled="saving"
+                  @click="removing = row"
+                >
+                  {{ t('actions.delete') }}
+                </UButton>
+              </div>
+              <UBadge
+                v-else-if="!removing"
+                color="neutral"
+                variant="subtle"
+              >
+                {{ t('odontogram.readOnly') }}
+              </UBadge>
+            </div>
+            <div
+              v-if="diagnosisSurfaces(row).length"
+              class="mt-2 flex flex-wrap gap-1"
+            >
+              <UBadge
+                v-for="surface in diagnosisSurfaces(row)"
+                :key="surface"
+                variant="subtle"
+              >
+                {{ surface }} · {{ t('odontogram.surfaces.' + surface) }}
+              </UBadge>
+            </div>
+            <p
+              v-if="row.notes"
+              class="mt-2 text-sm text-default whitespace-pre-wrap [overflow-wrap:anywhere]"
+            >
+              {{ row.notes }}
+            </p>
+            <p
+              v-if="removing"
+              class="mt-3 text-sm text-error"
+              role="alert"
+            >
+              {{ t('clinical.diagnosis.confirmRemoval') }}
+            </p>
+          </article>
+        </div>
+        <p
+          v-if="diagnosisMode && diagnoses?.length && !editing && !removing && !detailsOnly"
+          class="font-medium text-sm text-default"
+        >
+          {{ t('clinical.diagnosis.addAnother') }}
+        </p>
         <TreatmentBar
-          v-if="diagnosisMode && !diagnosisStep"
+          v-if="diagnosisMode && !diagnosisStep && !removing && !detailsOnly"
           v-model:selected-treatment="selectedTreatment"
           v-model:selected-catalog-item-id="selectedCatalogItemId"
           selected-status="existing"
@@ -255,17 +433,30 @@ watch(() => props.open, (isOpen) => {
           hide-diagnosis-indicator
         />
         <p
-          v-if="diagnosisMode && !diagnosisStep"
+          v-if="diagnosisMode && !diagnosisStep && !removing && !detailsOnly"
           class="text-caption text-subtle"
         >
           {{ t('clinical.diagnosis.chooseDiagnosisAndSurfaces', 'Выберите диагноз и при необходимости отметьте поверхности') }}
         </p>
         <!-- Tooth visualization -->
         <div
-          v-if="!diagnosisMode || diagnosisStep"
+          v-if="!diagnosisMode || (diagnosisStep && !removing)"
           class="surface-selection-step"
           data-testid="surface-selection-step"
         >
+          <label
+            v-if="editing"
+            class="block mb-4 text-sm font-medium"
+          >
+            {{ t('clinical.diagnosis.description') }}
+            <textarea
+              v-model="notes"
+              rows="2"
+              :disabled="saving"
+              data-testid="diagnosis-description"
+              class="block w-full rounded-lg border border-default bg-default text-default text-sm p-2 mt-1"
+            />
+          </label>
           <div class="tooth-views">
             <!-- Occlusal View -->
             <div class="view-container">
@@ -500,7 +691,62 @@ watch(() => props.open, (isOpen) => {
     </template>
 
     <template #footer>
-      <div class="flex flex-wrap gap-2 justify-between items-center w-full">
+      <div
+        v-if="removing"
+        class="flex flex-wrap justify-end w-full gap-2"
+      >
+        <UButton
+          color="neutral"
+          variant="outline"
+          :disabled="saving"
+          data-testid="cancel-diagnosis-removal"
+          @click="removing = null"
+        >
+          {{ t('actions.cancel') }}
+        </UButton>
+        <UButton
+          color="error"
+          :loading="saving"
+          data-testid="confirm-diagnosis-removal"
+          @click="confirmDeletion"
+        >
+          {{ t('actions.delete') }}
+        </UButton>
+      </div>
+      <UButton
+        v-else-if="detailsOnly"
+        color="neutral"
+        variant="outline"
+        @click="handleCancel"
+      >
+        {{ t('actions.close') }}
+      </UButton>
+      <div
+        v-else
+        class="flex flex-wrap gap-2 justify-between items-center w-full"
+      >
+        <div
+          v-if="diagnosisMode && diagnosisStep && duplicate"
+          class="flex w-full flex-wrap items-center gap-2 rounded-lg bg-elevated p-2 text-sm"
+          role="alert"
+        >
+          {{ t('clinical.diagnosis.duplicate') }}
+          <UButton
+            v-if="!editing && correctableDiagnosis(duplicate)"
+            variant="outline"
+            :disabled="saving"
+            @click="editDiagnosis(duplicate)"
+          >
+            {{ t('actions.edit') }}
+          </UButton>
+        </div>
+        <p
+          v-if="invalidReplacement"
+          class="text-caption text-error w-full"
+          role="alert"
+        >
+          {{ t('clinical.diagnosis.chooseCatalogItem') }}
+        </p>
         <span class="text-caption text-subtle">
           <template v-if="diagnosisMode">{{ diagnosisStep ? '2 / 2' : '1 / 2' }} · </template>
           {{ selectedSurfaces.length }} {{ t('odontogram.surfacesSelected') }}
@@ -522,14 +768,14 @@ watch(() => props.open, (isOpen) => {
             :disabled="saving"
             @click="diagnosisStep = false"
           >
-            {{ t('common.back') }}
+            {{ editing ? t('clinical.diagnosis.changeType') : t('common.back') }}
           </UButton>
           <UButton
             v-if="diagnosisMode && !diagnosisStep"
             color="primary"
             variant="solid"
             trailing-icon="i-lucide-arrow-right"
-            :disabled="!selectedTreatment"
+            :disabled="!selectedTreatment || invalidReplacement"
             data-testid="diagnosis-next"
             @click="continueToSurfaceSelection"
           >
@@ -539,11 +785,11 @@ watch(() => props.open, (isOpen) => {
             v-else
             color="primary"
             variant="solid"
-            :disabled="diagnosisMode ? !selectedTreatment : selectedSurfaces.length === 0"
+            :disabled="diagnosisMode ? !selectedTreatment || !!duplicate || invalidReplacement : selectedSurfaces.length === 0"
             :loading="saving"
             @click="handleConfirm"
           >
-            {{ t('common.confirm') }}
+            {{ editing ? t('actions.save') : t('common.confirm') }}
           </UButton>
         </div>
       </div>

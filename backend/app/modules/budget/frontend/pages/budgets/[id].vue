@@ -37,7 +37,7 @@ const {
   canAccept,
   canCancel,
   canResend,
-  getPDFPreviewUrl
+  previewBudgetPDF
 } = useBudgets()
 
 // These transitions also change the linked treatment plan.
@@ -176,9 +176,22 @@ function startEditing() {
   isEditing.value = true
 }
 
-function openBudgetPreview() {
-  if (!currentBudget.value) return
-  window.open(getPDFPreviewUrl(currentBudget.value.id, locale.value), '_blank', 'noopener,noreferrer')
+const previewing = ref(false)
+
+async function openBudgetPreview() {
+  if (!currentBudget.value || previewing.value) return
+  previewing.value = true
+  try {
+    await previewBudgetPDF(currentBudget.value.id, locale.value)
+  } catch {
+    toast.add({
+      title: t('common.error'),
+      description: t('budget.pdf.downloadError'),
+      color: 'error'
+    })
+  } finally {
+    previewing.value = false
+  }
 }
 
 async function saveEdits() {
@@ -458,6 +471,7 @@ const primaryActions = computed<EntityAction[]>(() => {
       key: 'edit',
       label: t('common.edit'),
       icon: 'i-lucide-pencil',
+      variant: 'outline',
       onClick: startEditing
     })
   }
@@ -499,24 +513,6 @@ const primaryActions = computed<EntityAction[]>(() => {
       icon: 'i-lucide-pen-tool',
       variant: 'soft',
       onClick: () => { isSignatureViewModalOpen.value = true }
-    })
-  }
-
-  if (canAccept(budget) && canChangeStatus.value) {
-    actions.push({
-      key: 'reject',
-      label: t('budget.actions.reject'),
-      icon: 'i-lucide-x',
-      color: 'error',
-      variant: 'ghost',
-      onClick: () => openSignatureModal('reject')
-    })
-    actions.push({
-      key: 'accept',
-      label: t('budget.actions.accept'),
-      icon: 'i-lucide-check',
-      color: 'success',
-      onClick: () => openSignatureModal('accept')
     })
   }
 
@@ -697,9 +693,11 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
           </NuxtLink>
         </template>
         <template #actions>
-          <div class="flex flex-wrap items-center justify-end gap-2">
+          <div class="flex flex-wrap items-center justify-end gap-2 sm:max-w-[52vw] lg:max-w-[50vw]">
             <UButton
               icon="i-lucide-file-text"
+              size="sm"
+              :loading="previewing"
               variant="outline"
               color="neutral"
               @click="openBudgetPreview"
@@ -710,6 +708,29 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
               :primary="primaryActions"
               :overflow="overflowActions"
             />
+            <div
+              v-if="canAccept(currentBudget) && canChangeStatus"
+              class="flex flex-wrap items-center justify-end gap-1"
+              data-testid="budget-decision"
+            >
+              <UButton
+                color="success"
+                size="sm"
+                icon="i-lucide-check"
+                @click="openSignatureModal('accept')"
+              >
+                {{ t('common.confirm') }}
+              </UButton>
+              <UButton
+                color="error"
+                variant="ghost"
+                size="sm"
+                icon="i-lucide-x"
+                @click="openSignatureModal('reject')"
+              >
+                {{ t('budget.actions.reject') }}
+              </UButton>
+            </div>
           </div>
         </template>
       </DetailPageHeader>

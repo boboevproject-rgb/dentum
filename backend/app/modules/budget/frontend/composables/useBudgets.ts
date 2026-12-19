@@ -1,3 +1,4 @@
+import { previewPdf, savePdfResponse } from '~~/app/utils/downloadPdf'
 import type {
   ApiResponse,
   Budget,
@@ -57,7 +58,6 @@ const STATUS_COLORS: Record<BudgetStatus, string> = {
 
 export function useBudgets() {
   const api = useApi()
-  const config = useRuntimeConfig()
 
   // State
   const budgets = useState<BudgetListItem[]>('budgets:list', () => [])
@@ -364,24 +364,14 @@ export function useBudgets() {
       throw new Error(body?.message || body?.detail || 'Failed to download PDF')
     }
 
-    const blob = await response.blob()
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-
-    const contentDisposition = response.headers.get('Content-Disposition')
-    const filenameMatch = contentDisposition?.match(/filename="?(.+)"?/)
-    link.download = filenameMatch?.[1] || fallbackName
-
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
+    await savePdfResponse(response, fallbackName)
   }
 
-  function getPDFPreviewUrl(id: string, locale: string = 'es'): string {
-    const baseUrl = config.public.apiBaseUrl
-    return `${baseUrl}/api/v1/budget/budgets/${id}/pdf/preview?locale=${locale}`
+  async function previewBudgetPDF(id: string, locale: string): Promise<void> {
+    await previewPdf(
+      () => api.raw(`/api/v1/budget/budgets/${id}/pdf?locale=${encodeURIComponent(locale)}`),
+      `presupuesto_${id}.pdf`
+    )
   }
 
   // ============================================================================
@@ -490,7 +480,7 @@ export function useBudgets() {
     // PDF
     downloadPDF,
     downloadSignedPDF,
-    getPDFPreviewUrl,
+    previewBudgetPDF,
 
     // Signature
     fetchSignature,

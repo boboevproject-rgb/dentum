@@ -214,3 +214,22 @@ async def test_partial_invoices_with_global_discount_add_up_to_the_quote(
     invoiced_total = Decimal(first["total"]) + Decimal(second["total"])
     assert invoiced_discount == Decimal(quote["total_discount"])  # 40 + 16
     assert invoiced_total == Decimal(quote["total"])  # 200 − 56
+
+
+@pytest.mark.asyncio
+async def test_zero_payment_term_is_not_replaced_by_thirty_days(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+) -> None:
+    budget_id, item_id = await accepted_budget(client, auth_headers, budget_clinic_setup)
+    response = await client.post(
+        f"/api/v1/billing/invoices/from-budget/{budget_id}",
+        headers=auth_headers,
+        json={
+            "items": [{"budget_item_id": item_id, "quantity": 1}],
+            "payment_term_days": 0,
+        },
+    )
+    assert response.status_code == 201, response.text
+    draft = response.json()["data"]
+    assert draft["payment_term_days"] == 0
+    assert draft["budget"]["id"] == str(budget_id)

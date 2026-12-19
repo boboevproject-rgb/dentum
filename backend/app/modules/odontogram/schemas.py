@@ -242,6 +242,7 @@ class HistoricalTreatmentResponse(BaseModel):
     arch: Literal["upper", "lower"] | None = None
     status: str
     catalog_item_id: UUID | None = None
+    catalog_item: CatalogItemBrief | None = None
     teeth: list[TreatmentToothResponse] = Field(default_factory=list)
     recorded_at: datetime
     performed_at: datetime | None = None
@@ -384,6 +385,9 @@ class TreatmentUpdate(BaseModel):
     """
 
     status: Literal["planned", "performed"] | None = None
+    catalog_item_id: UUID | None = Field(
+        default=None, description="Correct a directly recorded single-tooth diagnosis"
+    )
     notes: str | None = None
     surfaces: list[str] | None = None
 

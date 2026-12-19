@@ -31,6 +31,7 @@ const route = useRoute()
 const { can } = usePermissions()
 const canPlan = computed(() => can(PERMISSIONS.treatmentPlans.read) && can(PERMISSIONS.treatmentPlans.write))
 const { plans, fetchPlans, createPlanBatch, addItem, loading: plansLoading } = useTreatmentPlans()
+const chart = ref<{ openDiagnosis: (condition: Treatment, tooth: number | null) => void } | null>(null)
 const treatments = shallowRef<Treatment[]>([])
 const loading = ref(true)
 const failed = ref(false)
@@ -86,6 +87,7 @@ const draftPlans = computed(() =>
 const conditionsCollapsed = ref(false)
 const recommendation = ref<{ catalogItemId: string, diagnosisName: string, toothNumber: number } | null>(null)
 const recommendationPlanId = ref('__new__')
+const recommendationPlanTitle = ref('')
 const applyingRecommendation = ref(false)
 const draftPlanOptions = computed(() => [
   ...draftPlans.value.map(plan => ({ value: plan.id, label: plan.title || plan.plan_number })),
@@ -147,13 +149,14 @@ const sidebarCtx = computed(() => ({
 function handleTreatmentRecommendation(value: { catalogItemId: string, diagnosisName: string, toothNumber: number }) {
   if (!canPlan.value || props.readonly) return
   recommendation.value = value
+  recommendationPlanTitle.value = t('clinical.diagnosis.planFromDiagnosis', { diagnosis: value.diagnosisName }).slice(0, 200)
   recommendationPlanId.value = draftPlans.value[0]?.id ?? '__new__'
 }
 
 async function confirmTreatmentRecommendation() {
-  if (!canPlan.value || !recommendation.value || applyingRecommendation.value) return
+  if (props.readonly || !canPlan.value || !recommendation.value || applyingRecommendation.value || plansLoading.value) return
   applyingRecommendation.value = true
-  const { catalogItemId, toothNumber, diagnosisName } = recommendation.value
+  const { catalogItemId, toothNumber } = recommendation.value
   const item: PlannedTreatmentItemCreate = {
     create_treatment: { catalog_item_id: catalogItemId, status: 'planned', scope: 'tooth', tooth_numbers: [toothNumber] }
   }
@@ -165,7 +168,7 @@ async function confirmTreatmentRecommendation() {
       const plan = await createPlanBatch({
         plan: {
           patient_id: props.patientId,
-          title: t('clinical.diagnosis.planFromDiagnosis', { diagnosis: diagnosisName }).slice(0, 200)
+          title: recommendationPlanTitle.value.trim() || undefined
         },
         items: [item]
       })
@@ -191,6 +194,7 @@ async function confirmTreatmentRecommendation() {
         :ui="{ body: 'p-3 sm:p-4' }"
       >
         <OdontogramChart
+          ref="chart"
           :patient-id="patientId"
           mode="diagnosis"
           :readonly="readonly"
@@ -265,6 +269,7 @@ async function confirmTreatmentRecommendation() {
             :patient-id="patientId"
             :highlighted-teeth="highlightedTeeth"
             @tooth-hover="handleConditionHover"
+            @open-condition="(condition, tooth) => chart?.openDiagnosis(condition, tooth)"
           />
         </UCard>
 
@@ -306,6 +311,18 @@ async function confirmTreatmentRecommendation() {
               :items="draftPlanOptions"
               value-key="value"
               label-key="label"
+            />
+          </UFormField>
+          <UFormField
+            v-if="recommendationPlanId === '__new__'"
+            :label="t('clinical.plans.planTitle')"
+          >
+            <UInput
+              v-model="recommendationPlanTitle"
+              class="w-full"
+              maxlength="200"
+              :placeholder="t('treatmentPlans.fields.titlePlaceholder')"
+              :disabled="applyingRecommendation || plansLoading"
             />
           </UFormField>
           <div class="flex flex-wrap justify-end gap-2">

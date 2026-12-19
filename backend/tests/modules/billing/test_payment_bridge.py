@@ -373,3 +373,38 @@ async def test_invoice_payments_list_embeds_payment(
     assert payment["id"] == link["payment_id"]
     assert (payment["method"], payment["payment_date"]) == ("cash", TODAY)
     assert Decimal(str(payment["net_amount"])) == Decimal("50.00")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paid", ["40.00", "15.00"])
+async def test_issue_prepaid_budget_from_fresh_request(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+    paid: str,
+) -> None:
+    """A fresh request must not depend on eagerly cached objects from draft creation."""
+    budget = await _budget(db_session, test_clinic, test_patient, "40.00")
+    await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [{"target_type": "budget", "target_id": str(budget.id), "amount": paid}],
+    )
+    inv = await _draft_invoice(db_session, test_clinic, test_patient, "40.00", budget)
+    url = f"/api/v1/billing/invoices/{inv.id}"
+    db_session.expunge_all()
+    issued = await client.post(url + "/issue", json={}, headers=auth_headers)
+    assert issued.status_code == 200, issued.text
+    data = issued.json()["data"]
+    assert data["status"] == ("paid" if paid == "40.00" else "partial")
+    assert Decimal(data["total_paid"]) == Decimal(paid)
+    assert Decimal(data["balance_due"]) == Decimal("40.00") - Decimal(paid)
+    assert data["issuer"] and data["invoice_number"] and data["budget"]["id"] == str(budget.id)
+    second = await client.post(url + "/issue", json={}, headers=auth_headers)
+    assert second.status_code == 400
+    reloaded = (await client.get(url, headers=auth_headers)).json()["data"]
+    assert reloaded["invoice_number"] == data["invoice_number"]
+    assert len(reloaded["invoice_payments"]) == 1

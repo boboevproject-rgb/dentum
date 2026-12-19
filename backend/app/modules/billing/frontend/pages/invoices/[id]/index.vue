@@ -2,7 +2,7 @@
 import type { DocumentSendMethod } from '~~/app/types'
 import { INVOICE_STATUS_ROLE } from '~~/app/config/severity'
 import { PERMISSIONS } from '~~/app/config/permissions'
-import { errorMessage } from '~~/app/utils/error'
+import { errorMessage, errorStatus } from '~~/app/utils/error'
 import type { EntityChip } from '~~/app/components/shared/EntityStatusChips.vue'
 import type { EntityAction } from '~~/app/components/shared/EntityActionBar.vue'
 import type { TotalLine } from '~~/app/components/shared/EntityTotalsCard.vue'
@@ -181,7 +181,7 @@ function requestIssue() {
 }
 
 async function handleIssue() {
-  if (!currentInvoice.value) return
+  if (!currentInvoice.value || isProcessing.value || !canIssue(currentInvoice.value)) return
 
   isProcessing.value = true
   try {
@@ -196,7 +196,7 @@ async function handleIssue() {
   } catch (e: unknown) {
     toast.add({
       title: t('common.error'),
-      description: errorMessage(e, t('invoice.errors.issue')),
+      description: (errorStatus(e) ?? 500) >= 500 ? t('invoice.issueUnconfirmed') : errorMessage(e, t('invoice.errors.issue')),
       color: 'error'
     })
   } finally {

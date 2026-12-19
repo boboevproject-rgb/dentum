@@ -2,12 +2,13 @@
 /**
  * ConditionsList - Display diagnosed conditions (status='existing')
  *
- * Shows treatments with existing status grouped by tooth.
+ * Shows diagnosed conditions newest first, including general conditions.
  * Supports hover linking with odontogram.
  */
 
-import type { ToothTreatmentView, Treatment } from '~~/app/types'
-import { getTreatmentDisplayName, viewForTooth } from '~~/app/utils/treatmentView'
+import type { Treatment } from '~~/app/types'
+import { getTreatmentDisplayName } from '~~/app/utils/treatmentView'
+import { diagnosisRows } from './diagnosisOrder'
 
 const props = defineProps<{
   conditions: Treatment[]
@@ -19,37 +20,19 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'tooth-hover': [toothNumber: number | null]
+  'open-condition': [condition: Treatment, tooth: number | null]
 }>()
 
 const { t, locale } = useI18n()
 const { currentClinic } = useClinic()
 
-// Flatten Treatment[] into per-tooth views and group by tooth number.
-const groupedByTooth = computed(() => {
-  const groups = new Map<number, ToothTreatmentView[]>()
-  for (const treatment of props.conditions) {
-    for (const tooth of treatment.teeth) {
-      const v = viewForTooth(treatment, tooth.tooth_number)
-      if (!v) continue
-      const existing = groups.get(v.tooth_number) || []
-      existing.push(v)
-      groups.set(v.tooth_number, existing)
-    }
-  }
-  return Array.from(groups.entries())
-    .sort(([a], [b]) => a - b)
-    .map(([toothNumber, treatments]) => ({ toothNumber, treatments }))
-})
+const rows = computed(() => diagnosisRows(props.conditions))
 
-const generalConditions = computed(() => props.conditions.filter(row => !row.teeth.length))
-
-function getTreatmentLabel(treatment: ToothTreatmentView): string {
-  return getTreatmentDisplayName(treatment, locale.value, t)
-}
-
-function formatSurfaces(surfaces: string[] | undefined): string {
-  if (!surfaces || surfaces.length === 0) return ''
-  return `(${surfaces.join(', ')})`
+function getTreatmentLabel(treatment: Treatment): string {
+  return getTreatmentDisplayName({
+    treatment_type: treatment.clinical_type,
+    catalog_item: treatment.catalog_item
+  }, locale.value, t)
 }
 
 const dateFormatter = computed(() => new Intl.DateTimeFormat(locale.value, {
@@ -59,8 +42,8 @@ const dateFormatter = computed(() => new Intl.DateTimeFormat(locale.value, {
   timeZone: currentClinic.value?.timezone || undefined
 }))
 
-function isHighlighted(toothNumber: number): boolean {
-  return props.highlightedTeeth?.includes(toothNumber) ?? false
+function isHighlighted(toothNumber: number | null): boolean {
+  return toothNumber !== null && !!props.highlightedTeeth?.includes(toothNumber)
 }
 </script>
 
@@ -83,96 +66,74 @@ function isHighlighted(toothNumber: number): boolean {
       </p>
     </div>
 
-    <!-- Conditions by tooth: one compact row per tooth -->
     <ul
       v-else
       class="divide-y divide-[var(--color-border-subtle)]"
     >
       <li
-        v-for="group in groupedByTooth"
-        :key="group.toothNumber"
+        v-for="{ key, toothNumber, condition, surfaces, date } in rows"
+        :key="key"
         class="flex items-start gap-2.5 rounded-lg px-1 transition-colors"
-        :class="{
-          'alert-surface-warning': isHighlighted(group.toothNumber),
-          'hover:bg-surface-muted/60': !isHighlighted(group.toothNumber)
-        }"
-        @mouseenter="emit('tooth-hover', group.toothNumber)"
+        :class="isHighlighted(toothNumber) ? 'alert-surface-warning' : 'hover:bg-surface-muted/60'"
+        @mouseenter="emit('tooth-hover', toothNumber)"
         @mouseleave="emit('tooth-hover', null)"
-        @focusin="emit('tooth-hover', group.toothNumber)"
+        @focusin="emit('tooth-hover', toothNumber)"
         @focusout="emit('tooth-hover', null)"
       >
         <span
           class="mt-1.5 inline-flex h-7 w-9 shrink-0 items-center justify-center rounded-md bg-surface-muted text-sm font-semibold tabular-nums text-default"
         >
-          {{ group.toothNumber }}
+          <template v-if="toothNumber !== null">{{ toothNumber }}</template>
+          <template v-else>
+            <UIcon
+              name="i-lucide-user"
+              class="size-4 text-info-accent"
+            />
+            <span class="sr-only">{{ t('clinical.diagnosis.generalConditions') }}</span>
+          </template>
         </span>
-        <div class="min-w-0 flex-1 divide-y divide-default">
-          <div
-            v-for="condition in group.treatments"
-            :key="condition.id"
-            class="py-2"
+        <div class="min-w-0 flex-1 py-1">
+          <button
+            type="button"
+            data-testid="open-condition"
+            class="flex min-h-8 w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-sm text-start text-sm font-medium leading-5 text-default hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+            @click="emit('open-condition', condition, toothNumber)"
           >
-            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span class="text-sm font-medium leading-5 text-default [overflow-wrap:anywhere]">
-                {{ getTreatmentLabel(condition) }}
-              </span>
-              <span
-                v-if="condition.surfaces?.length"
-                class="text-caption font-medium text-muted whitespace-nowrap"
-                dir="ltr"
-              >
-                {{ formatSurfaces(condition.surfaces) }}
-              </span>
-            </div>
-            <div class="mt-0.5 flex flex-wrap items-center gap-x-2">
-              <time
-                v-if="condition.recorded_at"
-                :datetime="condition.recorded_at"
-                class="text-caption whitespace-nowrap tabular-nums text-muted"
-              >
-                {{ dateFormatter.format(new Date(condition.recorded_at)) }}
-              </time>
-              <div
-                v-if="condition.treatment_id"
-                class="ms-auto inline-flex items-center gap-1 empty:hidden [&_button]:min-h-8 [&_button]:min-w-8 [&_button]:justify-center"
-              >
-                <ModuleSlot
-                  name="odontogram.condition.actions"
-                  :ctx="{
-                    treatmentId: condition.treatment_id,
-                    toothNumber: group.toothNumber,
-                    status: condition.status,
-                    patientId: patientId
-                  }"
-                />
-              </div>
+            <span class="[overflow-wrap:anywhere]">
+              {{ getTreatmentLabel(condition) }}
+            </span>
+            <span
+              v-if="surfaces.length"
+              class="text-caption font-medium text-muted whitespace-nowrap"
+              dir="ltr"
+            >
+              ({{ surfaces.join(', ') }})
+            </span>
+          </button>
+          <div class="mt-0.5 flex flex-wrap items-center gap-x-2">
+            <time
+              v-if="date"
+              :datetime="date"
+              class="text-caption whitespace-nowrap tabular-nums text-muted"
+            >
+              {{ dateFormatter.format(new Date(date)) }}
+            </time>
+            <div
+              class="ms-auto inline-flex items-center gap-1 empty:hidden [&_button]:min-h-8 [&_button]:min-w-8 [&_button]:justify-center"
+            >
+              <ModuleSlot
+                name="odontogram.condition.actions"
+                :ctx="{
+                  treatmentId: condition.id,
+                  toothNumber,
+                  status: condition.status,
+                  patientId
+                }"
+              />
             </div>
           </div>
         </div>
       </li>
     </ul>
-
-    <!-- General conditions (no tooth) -->
-    <div
-      v-if="generalConditions.length > 0"
-      class="mt-3 alert-surface-info rounded-token-lg p-3"
-    >
-      <div class="flex items-center gap-2 mb-2">
-        <UIcon
-          name="i-lucide-user"
-          class="w-4 h-4 text-info-accent"
-        />
-        <span class="font-medium">{{ t('clinical.diagnosis.generalConditions') }}</span>
-      </div>
-      <ul class="ms-6 space-y-1">
-        <li
-          v-for="condition in generalConditions"
-          :key="condition.id"
-          class="text-sm"
-        >
-          {{ getTreatmentDisplayName({ treatment_type: condition.clinical_type, catalog_item: condition.catalog_item }, locale, t) }}
-        </li>
-      </ul>
-    </div>
   </div>
 </template>

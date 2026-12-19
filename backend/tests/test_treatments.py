@@ -684,3 +684,117 @@ async def test_earned_entry_rolls_back_with_the_treatment(
     await db_session.rollback()
 
     assert await _earned_rows(db_session, tid) == []
+
+
+async def test_diagnosis_correction_preserves_links_and_historical_snapshot(
+    client: AsyncClient, db_session: AsyncSession, auth_headers: dict, setup: dict
+):
+    from datetime import UTC, datetime, timedelta
+
+    from app.modules.odontogram.models import Treatment
+
+    base = "/api/v1/odontogram"
+    patient = f"{base}/patients/{setup['patient_id']}"
+    created = await client.post(
+        f"{patient}/treatments",
+        headers=auth_headers,
+        json={
+            "clinical_type": "caries",
+            "tooth_numbers": [36],
+            "surfaces": ["V"],
+            "status": "performed",
+            "notes": "first",
+        },
+    )
+    assert created.status_code == 201, created.text
+    original = created.json()["data"]
+    row = await db_session.get(Treatment, UUID(original["id"]))
+    before = datetime.now(UTC) - timedelta(days=4)
+    row.performed_at = row.recorded_at = before
+    await db_session.commit()
+    link = f"{base}/treatments/{original['id']}"
+    saved = await client.put(
+        link,
+        headers=auth_headers,
+        json={"catalog_item_id": setup["filling_id"], "surfaces": ["O", "M"], "notes": "corrected"},
+    )
+    assert saved.status_code == 200, saved.text
+    changed = saved.json()["data"]
+    assert changed["clinical_type"] == "filling_composite"
+    assert changed["catalog_item"]["id"] == setup["filling_id"]
+    assert changed["price_snapshot"] == "80.00"
+    assert changed["id"] == original["id"]
+    assert changed["teeth"][0]["id"] == original["teeth"][0]["id"]
+    assert changed["teeth"][0]["surfaces"] == ["O", "M"]
+    assert changed["notes"] == "corrected"
+    assert datetime.fromisoformat(changed["recorded_at"]) == before
+    switched = await client.put(
+        link, headers=auth_headers, json={"catalog_item_id": setup["crown_id"]}
+    )
+    assert switched.status_code == 200
+    assert switched.json()["data"]["teeth"][0]["surfaces"] == []
+    assert switched.json()["data"]["price_snapshot"] == "500.00"
+    yesterday = (datetime.now(UTC) - timedelta(days=2)).date()
+    history = await client.get(f"{patient}/odontogram/at?date={yesterday}", headers=auth_headers)
+    assert history.status_code == 200, history.text
+    prior = history.json()["data"]["treatments"][0]
+    assert prior["clinical_type"] == "caries"
+    assert prior["teeth"][0]["surfaces"] == ["V"]
+    assert prior["notes"] == "first"
+    events = (await client.get(f"{patient}/history", headers=auth_headers)).json()["data"]
+    corrections = [e for e in events if e["change_type"] == "diagnosis_changed"]
+    assert len(corrections) == 2
+    assert corrections[0]["changed_by"] == setup["user_id"]
+    assert "diagnosis_before" not in corrections[0]
+    assert (await client.delete(link, headers=auth_headers)).status_code == 204
+    events = (await client.get(f"{patient}/history", headers=auth_headers)).json()["data"]
+    assert events[0]["change_type"] == "diagnosis_deleted"
+    assert events[0]["changed_by"] == setup["user_id"]
+    past = await client.get(f"{patient}/odontogram/at?date={yesterday}", headers=auth_headers)
+    assert past.json()["data"]["treatments"][0]["clinical_type"] == "caries"
+
+
+async def test_only_standalone_diagnoses_can_change_to_a_compatible_clinic_item(
+    client: AsyncClient, db_session: AsyncSession, auth_headers: dict, setup: dict
+):
+    base = "/api/v1/odontogram"
+    for overrides in [
+        {"status": "planned"},
+        {"source_module": "migration_import"},
+        {"budget_item_id": str(uuid4())},
+        {"tooth_numbers": [11, 12]},
+        {},
+    ]:
+        created = await client.post(
+            f"{base}/patients/{setup['patient_id']}/treatments",
+            headers=auth_headers,
+            json={
+                "clinical_type": "caries",
+                "tooth_numbers": [11],
+                "status": "performed",
+                **overrides,
+            },
+        )
+        assert created.status_code == 201, created.text
+        original = created.json()["data"]
+        link = f"{base}/treatments/{original['id']}"
+        targets = (
+            [setup["crown_id"]]
+            if overrides
+            else [setup["nomap_tooth_id"], setup["bridge_id"], setup["cleaning_id"], str(uuid4())]
+        )
+        for target in targets:
+            response = await client.put(
+                link, headers=auth_headers, json={"catalog_item_id": target, "notes": "never saved"}
+            )
+            assert response.status_code == 400, response.text
+        current = (await client.get(link, headers=auth_headers)).json()["data"]
+        assert current["clinical_type"] == "caries" and current["notes"] is None
+
+    target = await db_session.get(TreatmentCatalogItem, UUID(setup["crown_id"]))
+    target.is_active = False
+    await db_session.commit()
+    denied = await client.put(
+        link, headers=auth_headers, json={"catalog_item_id": setup["crown_id"]}
+    )
+    assert denied.status_code == 400

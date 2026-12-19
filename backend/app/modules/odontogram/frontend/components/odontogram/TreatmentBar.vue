@@ -32,6 +32,8 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   /** Hide the diagnosis context label when the bar is embedded in its selection modal. */
   hideDiagnosisIndicator?: boolean
+  /** The plan dialog owns confirmation, cancellation and arch selection. */
+  planPicker?: boolean
   /** Mode determines which categories are shown and UI behavior */
   mode?: TreatmentBarMode
   /** When set (fixed-plan context), shows a"Adding to: {title}" banner instead of the plan selector. */
@@ -386,6 +388,10 @@ const treatmentsFilterHasNoResults = computed(() =>
 watch(activeCategory, () => {
   globalsFilter.value = ''
   treatmentsFilter.value = ''
+  if (props.planPicker && !props.disabled) {
+    emit('update:selectedTreatment', null)
+    emit('update:selectedCatalogItemId', null)
+  }
 })
 
 // ============================================================================
@@ -495,6 +501,11 @@ function cancelArchPicker() {
 }
 
 function selectTreatment(item: TreatmentBarItem) {
+  if (props.planPicker) {
+    emit('update:selectedCatalogItemId', item.catalogItemId)
+    emit('update:selectedTreatment', item.odontogramType)
+    return
+  }
   // Globals shortcut: apply directly (mouth) or prompt for arch (arch).
   const global = isGlobalItem(item)
   if (global) {
@@ -771,7 +782,7 @@ const planMenuItems = computed(() => [
 
       <!-- Cancel button (when treatment or position action is selected) -->
       <div
-        v-if="hasActiveMode"
+        v-if="hasActiveMode && !planPicker"
         class="cancel-section"
       >
         <UButton
@@ -787,6 +798,7 @@ const planMenuItems = computed(() => [
 
       <!-- Instructions + mode toggle -->
       <div
+        v-if="!planPicker"
         class="instructions"
         :class="{ 'multi-tooth-hint': activeMultiToothConfig }"
       >
@@ -930,7 +942,8 @@ const planMenuItems = computed(() => [
             <button
               type="button"
               class="treatment-btn"
-              :disabled="disabled || applyingGlobal"
+              :data-treatment="item.odontogramType"
+              :disabled="disabled || applyingGlobal || treatmentCatalog.loading.value"
               :aria-pressed="isSelected(item)"
               :aria-label="item.label"
               :class="{

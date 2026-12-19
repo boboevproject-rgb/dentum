@@ -5,13 +5,13 @@ import hashlib
 from datetime import UTC, datetime
 from decimal import Decimal
 from html import escape
-from io import BytesIO
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from babel.numbers import format_decimal as _babel_format_decimal
 
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
+from app.core.pdf_render import render_pdf
 from app.core.utils.currency import format_currency as _fmt_currency
 
 if TYPE_CHECKING:
@@ -89,7 +89,7 @@ class InvoicePDFService:
 
         # WeasyPrint is CPU-bound; offload to a thread so the event
         # loop keeps serving other requests while it renders.
-        return await asyncio.to_thread(InvoicePDFService._html_to_pdf, html_content)
+        return await asyncio.to_thread(render_pdf, html_content)
 
     @staticmethod
     def generate_pdf_hash(pdf_bytes: bytes) -> str:
@@ -729,30 +729,13 @@ class InvoicePDFService:
             {legal_notices_html}
 
             <div class="footer">
-                {labels["generated_by"]} DentalPin | {generated_at}
+                {labels["generated_by"]} Dentum | {generated_at}
             </div>
         </body>
         </html>
         """
 
         return html
-
-    @staticmethod
-    def _html_to_pdf(html_content: str) -> bytes:
-        """Convert HTML to PDF.
-
-        Uses WeasyPrint if available, otherwise returns HTML as fallback.
-        """
-        try:
-            from weasyprint import HTML
-
-            pdf_buffer = BytesIO()
-            HTML(string=html_content).write_pdf(pdf_buffer)
-            return pdf_buffer.getvalue()
-        except ImportError:
-            # WeasyPrint not installed, return HTML content
-            # In production, WeasyPrint should be installed
-            return html_content.encode("utf-8")
 
     @staticmethod
     def _get_labels(locale: str) -> dict:
@@ -1266,7 +1249,7 @@ class InvoicePDFService:
             "notes": "Примечания",
             "payment_terms": "Срок оплаты",
             "days": "дн.",
-            "generated_by": "Создано в Dentum",
+            "generated_by": "Создано в",
             "status": {
                 "draft": "Черновик",
                 "issued": "Выставлен",

@@ -22,9 +22,11 @@ from .constants import (
     ATOMIC_MULTI_TOOTH_TYPES,
     ToothCondition,
     TreatmentStatus,
+    TreatmentType,
     get_tooth_type,
 )
 from .models import OdontogramHistory, ToothRecord, Treatment, TreatmentTooth
+from .schemas import HistoricalTreatmentResponse
 
 
 def build_treatment_response(treatment: Treatment) -> dict:
@@ -465,9 +467,24 @@ class OdontogramService:
             elif entry.change_type == "note" and entry.notes:
                 tooth["notes"] = entry.notes
 
+        # The earliest edit after the selected day holds that day's diagnosis.
+        # Reading the current catalog link alone would rewrite previous charts.
+        corrections = await db.scalars(
+            select(OdontogramHistory.diagnosis_before)
+            .where(
+                OdontogramHistory.clinic_id == clinic_id,
+                OdontogramHistory.patient_id == patient_id,
+                OdontogramHistory.changed_at > target_dt,
+                OdontogramHistory.diagnosis_before.is_not(None),
+            )
+            .order_by(OdontogramHistory.changed_at, OdontogramHistory.id)
+        )
+        originals: dict[str, dict] = {}
+        for prior in corrections:
+            originals.setdefault(prior["id"], prior)
         snapshot = []
         for treatment in treatments:
-            row = build_treatment_response(treatment)
+            row = originals.get(str(treatment.id)) or build_treatment_response(treatment)
             # Keep ISO offsets in clinic time on historical rows so that
             # clients see the same calendar date as the timeline.
             row["recorded_at"] = treatment.recorded_at.astimezone(zone)
@@ -760,6 +777,35 @@ class TreatmentService:
         return reloaded
 
     @staticmethod
+    async def _get_for_update(
+        db: AsyncSession, clinic_id: UUID, treatment_id: UUID
+    ) -> Treatment | None:
+        result = await db.execute(
+            TreatmentService._select_with_relations()
+            .where(
+                Treatment.clinic_id == clinic_id,
+                Treatment.id == treatment_id,
+                Treatment.deleted_at.is_(None),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return result.scalars().unique().one_or_none()
+
+    @staticmethod
+    def _is_direct_diagnosis(treatment: Treatment) -> bool:
+        # The UI's "existing" conditions are stored as performed on creation.
+        # Do not relabel subsequently completed work or any budget/plan item.
+        return (
+            treatment.status == TreatmentStatus.PERFORMED.value
+            and treatment.performed_at == treatment.recorded_at
+            and treatment.source_module == "odontogram"
+            and treatment.budget_item_id is None
+            and treatment.scope == "tooth"
+            and len(treatment.teeth) == 1
+        )
+
+    @staticmethod
     async def update(
         db: AsyncSession,
         clinic_id: UUID,
@@ -768,12 +814,65 @@ class TreatmentService:
         status: str | None = None,
         notes: str | None = None,
         surfaces: list[str] | None = None,
+        catalog_item_id: UUID | None = None,
     ) -> Treatment | None:
-        treatment = await TreatmentService.get_treatment(db, clinic_id, treatment_id)
+        treatment = await TreatmentService._get_for_update(db, clinic_id, treatment_id)
         if not treatment:
             return None
         old_status = treatment.status
         now = datetime.now(UTC)
+        diagnosis = TreatmentService._is_direct_diagnosis(treatment) and status in (
+            None,
+            old_status,
+        )
+        replacement = None
+        clinical_type = treatment.clinical_type
+        if catalog_item_id is not None and catalog_item_id != treatment.catalog_item_id:
+            if not diagnosis:
+                raise ValueError("Only directly recorded single-tooth diagnoses may be corrected")
+            replacement = await TreatmentService._load_catalog_item(db, clinic_id, catalog_item_id)
+            mapping = replacement.odontogram_mapping
+            if (
+                not replacement.is_active
+                or replacement.treatment_scope != "tooth"
+                or not mapping
+                or mapping.clinic_id != clinic_id
+                or mapping.odontogram_treatment_type not in {t.value for t in TreatmentType}
+                or mapping.odontogram_treatment_type in ATOMIC_MULTI_TOOTH_TYPES
+            ):
+                raise ValueError("Select an active tooth diagnosis with an odontogram mapping")
+            clinical_type = mapping.odontogram_treatment_type
+            if surfaces is None:
+                surfaces = []
+        if diagnosis and (
+            replacement is not None
+            or (notes is not None and notes != treatment.notes)
+            or (surfaces is not None and surfaces != (treatment.teeth[0].surfaces or []))
+        ):
+            previous = HistoricalTreatmentResponse.model_validate(
+                build_treatment_response(treatment)
+            )
+            db.add(
+                OdontogramHistory(
+                    clinic_id=clinic_id,
+                    patient_id=treatment.patient_id,
+                    tooth_number=treatment.teeth[0].tooth_number,
+                    change_type="diagnosis_changed",
+                    old_condition=treatment.clinical_type,
+                    new_condition=clinical_type,
+                    changed_by=user_id,
+                    changed_at=now,
+                    diagnosis_before=previous.model_dump(mode="json"),
+                )
+            )
+            treatment.updated_at = now
+
+        if replacement is not None:
+            treatment.catalog_item = replacement
+            treatment.clinical_type = clinical_type
+            treatment.vat_rate_snapshot = (
+                replacement.vat_type_rel.rate if replacement.vat_type_rel else None
+            )
 
         if status is not None and status != old_status:
             treatment.status = status
@@ -881,7 +980,7 @@ class TreatmentService:
 
     @staticmethod
     async def delete(db: AsyncSession, clinic_id: UUID, treatment_id: UUID, user_id: UUID) -> bool:
-        treatment = await TreatmentService.get_treatment(db, clinic_id, treatment_id)
+        treatment = await TreatmentService._get_for_update(db, clinic_id, treatment_id)
         if not treatment:
             return False
         event_data = {
@@ -897,6 +996,18 @@ class TreatmentService:
             "deleted_by": str(user_id),
         }
         treatment.deleted_at = datetime.now(UTC)
+        if TreatmentService._is_direct_diagnosis(treatment):
+            db.add(
+                OdontogramHistory(
+                    clinic_id=clinic_id,
+                    patient_id=treatment.patient_id,
+                    tooth_number=treatment.teeth[0].tooth_number,
+                    change_type="diagnosis_deleted",
+                    old_condition=treatment.clinical_type,
+                    changed_by=user_id,
+                    changed_at=treatment.deleted_at,
+                )
+            )
         await db.flush()
         await event_bus.publish(EventType.ODONTOGRAM_TREATMENT_DELETED, event_data, db=db)
         return True

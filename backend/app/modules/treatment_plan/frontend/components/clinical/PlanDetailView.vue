@@ -72,6 +72,8 @@ const showContactLogModal = ref(false)
 const showEditPlanModal = ref(false)
 const showDeletePlanModal = ref(false)
 const editedTitle = ref('')
+const planTitle = computed(() => props.plan.title?.trim() || '')
+const titleChanged = computed(() => editedTitle.value.trim() !== planTitle.value)
 const transitioning = ref(false)
 
 const planSummary = computed(() => {
@@ -180,12 +182,13 @@ const canChangeDoctor = computed(() =>
 const canEditPlan = computed(() => canChangeDoctor.value && !isLocked.value)
 
 function beginEditPlan() {
-  editedTitle.value = props.plan.title || ''
+  if (!canEditPlan.value) return
+  editedTitle.value = planTitle.value
   showEditPlanModal.value = true
 }
 
 async function savePlanEdits() {
-  if (!canEditPlan.value) return
+  if (!canEditPlan.value || !titleChanged.value || loading.value) return
   const updated = await updatePlan(props.plan.id, { title: editedTitle.value.trim() })
   if (updated) {
     showEditPlanModal.value = false
@@ -418,9 +421,22 @@ function handleGenerateBudget() {
   <div class="space-y-4">
     <div class="plan-header">
       <div class="plan-header-title">
-        <h2 class="text-h1 text-default">
-          {{ plan.title || plan.plan_number }}
+        <h2 class="text-h1 text-default [overflow-wrap:anywhere]">
+          {{ planTitle || t('treatmentPlans.untitledPlan') }}
         </h2>
+        <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span class="text-caption text-muted tabular-nums">{{ plan.plan_number }}</span>
+          <UButton
+            v-if="canEditPlan && !planTitle"
+            variant="link"
+            size="sm"
+            icon="i-lucide-pencil"
+            class="px-0"
+            @click="beginEditPlan"
+          >
+            {{ t('clinical.plans.namePlan') }}
+          </UButton>
+        </div>
         <NuxtLink
           v-if="standalone && plan.patient"
           :to="`/patients/${patientId}`"
@@ -461,17 +477,6 @@ function handleGenerateBudget() {
           icon="i-lucide-file-plus"
           :loading="loading"
           @click="handleGenerateBudget"
-        >
-          {{ t('clinical.plans.generateBudget') }}
-        </UButton>
-        <UButton
-          v-else-if="canWritePlan && isDraft && can(PERMISSIONS.budget.write)"
-          variant="soft"
-          size="sm"
-          icon="i-lucide-file-plus"
-          color="neutral"
-          disabled
-          :title="t('clinical.plans.ghostHint')"
         >
           {{ t('clinical.plans.generateBudget') }}
         </UButton>
@@ -713,33 +718,45 @@ function handleGenerateBudget() {
       @cancel="showContactLogModal = false"
     />
 
-    <UModal v-model:open="showEditPlanModal">
-      <template #content>
-        <div class="space-y-4 p-4">
-          <h2 class="text-h3 text-default">
-            {{ t('common.edit') }}
-          </h2>
-          <UFormField :label="t('treatmentPlans.fields.title')">
+    <UModal
+      v-model:open="showEditPlanModal"
+      :title="planTitle ? t('clinical.plans.renamePlan') : t('clinical.plans.namePlan')"
+      :description="plan.plan_number"
+      :dismissible="!loading"
+    >
+      <template #body>
+        <form
+          class="space-y-4"
+          @submit.prevent="savePlanEdits"
+        >
+          <UFormField :label="t('clinical.plans.planTitle')">
             <UInput
               v-model="editedTitle"
+              class="w-full"
+              autofocus
               maxlength="200"
+              :disabled="loading"
+              :placeholder="t('treatmentPlans.fields.titlePlaceholder')"
             />
           </UFormField>
           <div class="flex justify-end gap-2">
             <UButton
+              type="button"
               variant="ghost"
+              :disabled="loading"
               @click="showEditPlanModal = false"
             >
               {{ t('common.cancel') }}
             </UButton>
             <UButton
+              type="submit"
+              :disabled="!canEditPlan || !titleChanged"
               :loading="loading"
-              @click="savePlanEdits"
             >
               {{ t('common.save') }}
             </UButton>
           </div>
-        </div>
+        </form>
       </template>
     </UModal>
 

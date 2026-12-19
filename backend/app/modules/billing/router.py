@@ -379,14 +379,19 @@ async def create_invoice_from_budget(
             notes=notes,
         )
 
-        await db.commit()
-
-        # Reload with relationships for response
-        invoice = await InvoiceService.get_invoice(
-            db, ctx.clinic_id, invoice.id, include_items=False, include_payments=False
+        draft = await InvoiceService.get_invoice(
+            db,
+            ctx.clinic_id,
+            invoice.id,
+            include_items=False,
+            include_payments=False,
+            populate_existing=True,
         )
-
-        return ApiResponse(data=InvoiceResponse.model_validate(invoice))
+        if draft is None:
+            raise ValueError("Invoice not found")
+        result = ApiResponse[InvoiceResponse](data=InvoiceResponse.model_validate(draft))
+        await db.commit()
+        return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -687,8 +692,25 @@ async def issue_invoice(
                 invoice.compliance_data.update(compliance_data)
                 await db.flush()
 
+        # Allocating budget prepayments refreshes invoice rows and can expire
+        # patient/budget relationships. Load and validate the final response
+        # while rollback is still possible, without implicit async ORM reads.
+        await db.flush()
+        issued = await InvoiceService.get_invoice(
+            db,
+            ctx.clinic_id,
+            invoice_id,
+            include_items=False,
+            include_payments=False,
+            populate_existing=True,
+        )
+        if issued is None:
+            raise InvoiceWorkflowError("Invoice not found")
+        response = InvoiceResponse.model_validate(issued)
+        _attach_paid_summary(response, await compute_paid_summary(db, ctx.clinic_id, invoice_id))
+        result = ApiResponse[InvoiceResponse](data=response)
         await db.commit()
-        return ApiResponse(data=InvoiceResponse.model_validate(invoice))
+        return result
     except InvoiceWorkflowError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

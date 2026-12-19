@@ -207,6 +207,7 @@ class OdontogramHistory(Base):
     old_condition: Mapped[str | None] = mapped_column(String(30))
     new_condition: Mapped[str | None] = mapped_column(String(30))
     notes: Mapped[str | None] = mapped_column(Text)
+    diagnosis_before: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     changed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

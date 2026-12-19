@@ -1,3 +1,5 @@
+import { errorStatus } from '~~/app/utils/error'
+import { savePdfResponse } from '~~/app/utils/downloadPdf'
 import type {
   ApiResponse,
   BillingSettings,
@@ -209,7 +211,7 @@ export function useInvoices() {
     const response = await api.post<ApiResponse<Invoice>>(
       `/api/v1/billing/invoices/from-budget/${budgetId}`,
       data,
-      { errorToast: false }
+      { errorToast: false, transportErrorToast: false }
     )
     invoices.value = [toListItem(response.data), ...invoices.value]
     return response.data
@@ -323,16 +325,27 @@ export function useInvoices() {
   // ============================================================================
 
   async function issueInvoice(id: string, data: InvoiceIssueRequest = {}): Promise<Invoice> {
-    const response = await api.post<ApiResponse<Invoice>>(
-      `/api/v1/billing/invoices/${id}/issue`,
-      data,
-      { errorToast: false }
-    )
-
-    // Update local state
-    updateInvoiceStatus(id, response.data.status)
-
-    return response.data
+    const path = `/api/v1/billing/invoices/${id}`
+    const options = { errorToast: false, transportErrorToast: false }
+    let invoice: Invoice
+    try {
+      invoice = (await api.post<ApiResponse<Invoice>>(`${path}/issue`, data, options)).data
+    } catch (e) {
+      // A lost response can follow a successful commit. Never repeat the POST
+      // automatically. Only accept the same invoice with a final number.
+      const status = errorStatus(e)
+      if (status && status < 500 && status !== 409 && status !== 400) throw e
+      const saved = await api.get<ApiResponse<Invoice>>(path, options).catch(() => null)
+      const existing = saved?.data
+      if (existing?.id !== id || !existing.invoice_number
+        || !['issued', 'partial', 'paid'].includes(existing.status)) throw e
+      invoice = existing
+    }
+    invoices.value = invoices.value.map(row => row.id === id ? toListItem(invoice) : row)
+    if (currentInvoice.value?.id === id) {
+      currentInvoice.value = { ...currentInvoice.value, ...invoice }
+    }
+    return invoice
   }
 
   async function voidInvoice(id: string, reason?: string): Promise<Invoice> {
@@ -484,20 +497,7 @@ export function useInvoices() {
       throw new Error(message || `Failed to download PDF (HTTP ${response.status})`)
     }
 
-    const blob = await response.blob()
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-
-    // Extract filename from Content-Disposition header or generate one
-    const contentDisposition = response.headers.get('Content-Disposition')
-    const filenameMatch = contentDisposition?.match(/filename="?(.+)"?/)
-    link.download = filenameMatch?.[1] || `factura_${id}.pdf`
-
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
+    await savePdfResponse(response, `factura_${id}.pdf`)
   }
 
   function getPDFPreviewUrl(id: string, locale: string = 'es'): string {

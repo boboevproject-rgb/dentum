@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type { ApiResponse, BudgetDetail, BudgetItem, InvoiceItemFromBudget, Patient, VatType } from '~~/app/types'
-import { errorMessage } from '~~/app/utils/error'
+import { PERMISSIONS } from '~~/app/config/permissions'
+import { errorMessage, errorStatus } from '~~/app/utils/error'
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 const { fetchBudget } = useBudgets()
-const { createFromBudget } = useInvoices()
+const { createFromBudget, issueInvoice } = useInvoices()
+const { can } = usePermissions()
 const api = useApi()
 
 const budgetId = route.params.budgetId as string
@@ -15,6 +17,12 @@ const budgetId = route.params.budgetId as string
 // State
 const isLoading = ref(true)
 const isSubmitting = ref(false)
+const confirmed = ref(false)
+const pendingInvoiceId = ref<string | null>(null)
+const creationUncertain = ref(false)
+const canSubmit = computed(() => can(PERMISSIONS.billing.write)
+  && selectedItems.value.size > 0 && !!patient.value && patient.value.has_complete_billing_info !== false
+  && !creationUncertain.value && !isSubmitting.value)
 const budget = ref<BudgetDetail | null>(null)
 // Full patient record: the budget only embeds a brief without billing
 // fields, and drafts take their billing party from the patient.
@@ -105,7 +113,7 @@ function updateQuantity(itemId: string, quantity: number) {
   if (!item) return
 
   const maxQty = getAvailableQuantity(item)
-  const validQty = Math.max(1, Math.min(quantity, maxQty))
+  const validQty = Number.isFinite(quantity) ? Math.max(1, Math.min(Math.trunc(quantity), maxQty)) : 1
   selectedItems.value.set(itemId, validQty)
 }
 
@@ -181,44 +189,46 @@ const totals = computed(() => {
 // Format currency — clinic-wide.
 const { format: formatCurrency } = useCurrency()
 
-// Submit
-async function handleSubmit() {
-  if (selectedItems.value.size === 0) {
-    toast.add({
-      title: t('common.error'),
-      description: t('invoice.errors.itemsRequired'),
-      color: 'error'
-    })
+async function handleSubmit(event: MouseEvent) {
+  if (!canSubmit.value || event.detail > 1) return
+  if (!confirmed.value) {
+    confirmed.value = true
     return
   }
 
   isSubmitting.value = true
-
   try {
-    const items: InvoiceItemFromBudget[] = Array.from(selectedItems.value.entries()).map(
-      ([budget_item_id, quantity]) => ({ budget_item_id, quantity })
-    )
+    // Reserve the selected quantities only once, even if issuing fails.
+    if (!pendingInvoiceId.value) {
+      const items: InvoiceItemFromBudget[] = Array.from(selectedItems.value.entries()).map(
+        ([budget_item_id, quantity]) => ({ budget_item_id, quantity })
+      )
+      const draft = await createFromBudget(budgetId, {
+        items,
+        payment_term_days: form.value.payment_term_days,
+        due_date: form.value.due_date || undefined,
+        internal_notes: form.value.internal_notes || undefined,
+        public_notes: form.value.public_notes || undefined
+      })
+      pendingInvoiceId.value = draft.id
+    }
 
-    // Billing data comes from patient (not stored until invoice is issued)
-    const invoice = await createFromBudget(budgetId, {
-      items,
-      payment_term_days: form.value.payment_term_days,
-      due_date: form.value.due_date || undefined,
-      internal_notes: form.value.internal_notes || undefined,
-      public_notes: form.value.public_notes || undefined
-    })
-
+    const invoice = await issueInvoice(pendingInvoiceId.value)
     toast.add({
       title: t('common.success'),
-      description: t('invoice.messages.created'),
+      description: t('invoice.messages.issued'),
       color: 'success'
     })
-
-    router.push(`/invoices/${invoice.id}`)
+    await router.replace(`/invoices/${invoice.id}`)
   } catch (e) {
+    const issuing = !!pendingInvoiceId.value
+    const uncertain = (errorStatus(e) ?? 500) >= 500
+    creationUncertain.value = !issuing && uncertain
     toast.add({
       title: t('common.error'),
-      description: errorMessage(e, t('invoice.errors.create')),
+      description: uncertain
+        ? t(issuing ? 'invoice.issueUnconfirmed' : 'invoice.creationUnconfirmed')
+        : errorMessage(e, t(issuing ? 'invoice.errors.issue' : 'invoice.errors.create')),
       color: 'error'
     })
   } finally {
@@ -240,6 +250,7 @@ function goBack() {
         color="neutral"
         icon="i-lucide-arrow-left"
         :aria-label="t('common.back')"
+        :disabled="isSubmitting"
         @click="goBack"
       />
       <div>
@@ -270,7 +281,10 @@ function goBack() {
       class="grid grid-cols-1 lg:grid-cols-3 gap-6"
     >
       <!-- Left column - Items selection -->
-      <div class="lg:col-span-2 space-y-6">
+      <fieldset
+        class="lg:col-span-2 space-y-6 min-w-0"
+        :disabled="confirmed || isSubmitting"
+      >
         <!-- Items selection -->
         <UCard>
           <template #header>
@@ -310,7 +324,7 @@ function goBack() {
                 'opacity-50': !isInvoiceable(item)
               }"
             >
-              <div class="flex items-start gap-4">
+              <div class="flex flex-wrap items-start gap-3">
                 <!-- Checkbox -->
                 <div class="pt-1">
                   <UCheckbox
@@ -321,7 +335,7 @@ function goBack() {
                 </div>
 
                 <!-- Item info -->
-                <div class="flex-1 min-w-0">
+                <div class="min-w-0 grow basis-44">
                   <div class="flex items-center gap-2">
                     <span class="font-medium text-default">
                       {{ getItemName(item) }}
@@ -364,7 +378,7 @@ function goBack() {
                 <!-- Quantity selector -->
                 <div
                   v-if="selectedItems.has(item.id)"
-                  class="flex items-center gap-2"
+                  class="flex flex-wrap items-center gap-2"
                 >
                   <span class="text-caption text-subtle">{{ t('invoice.quantityToInvoice') }}:</span>
                   <UInput
@@ -538,7 +552,7 @@ function goBack() {
             </UFormField>
           </div>
         </UCard>
-      </div>
+      </fieldset>
 
       <!-- Right column - Summary -->
       <div class="space-y-6">
@@ -583,21 +597,53 @@ function goBack() {
 
           <div class="mt-6 space-y-3">
             <UButton
+              v-if="can(PERMISSIONS.billing.write) && !creationUncertain"
+              data-testid="budget-invoice-action"
               block
               color="primary"
+              :icon="confirmed ? 'i-lucide-send' : 'i-lucide-check'"
               :loading="isSubmitting"
-              :disabled="selectedItems.size === 0"
+              :disabled="!canSubmit"
               @click="handleSubmit"
             >
-              {{ t('invoice.createDraft') }}
+              {{ t(confirmed ? 'invoice.actions.issue' : 'common.confirm') }}
+            </UButton>
+            <p
+              v-if="confirmed"
+              role="status"
+              class="text-sm text-muted"
+            >
+              {{ t(creationUncertain ? 'invoice.creationUnconfirmed' : 'invoice.confirmations.issueDescription') }}
+            </p>
+            <UButton
+              v-if="pendingInvoiceId && !isSubmitting"
+              data-testid="budget-invoice-draft"
+              block
+              variant="outline"
+              color="neutral"
+              :to="`/invoices/${pendingInvoiceId}`"
+            >
+              {{ t('invoice.openCreatedInvoice') }}
+            </UButton>
+            <UButton
+              v-else-if="confirmed && !creationUncertain && !pendingInvoiceId"
+              data-testid="budget-invoice-edit"
+              block
+              variant="outline"
+              color="neutral"
+              :disabled="isSubmitting"
+              @click="confirmed = false"
+            >
+              {{ t('common.edit') }}
             </UButton>
             <UButton
               block
               variant="outline"
               color="neutral"
+              :disabled="isSubmitting"
               @click="goBack"
             >
-              {{ t('common.cancel') }}
+              {{ t(pendingInvoiceId || creationUncertain ? 'common.back' : 'common.cancel') }}
             </UButton>
           </div>
         </UCard>

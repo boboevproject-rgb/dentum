@@ -4,11 +4,11 @@ import asyncio
 import hashlib
 from datetime import UTC, datetime
 from decimal import Decimal
-from io import BytesIO
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
+from app.core.pdf_render import render_pdf
 from app.core.utils.currency import format_currency as _fmt_currency
 
 if TYPE_CHECKING:
@@ -77,7 +77,7 @@ class BudgetPDFService:
 
         # WeasyPrint is CPU-bound; offload to a thread so the event
         # loop keeps serving other requests while it renders.
-        return await asyncio.to_thread(BudgetPDFService._html_to_pdf, html_content)
+        return await asyncio.to_thread(render_pdf, html_content)
 
     @staticmethod
     def generate_pdf_hash(pdf_bytes: bytes) -> str:
@@ -283,7 +283,7 @@ class BudgetPDFService:
                     box-sizing: border-box;
                 }}
                 body {{
-                    font-family: 'Helvetica Neue', Arial, sans-serif;
+                    font-family: 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
                     font-size: 11pt;
                     line-height: 1.4;
                     color: #333;
@@ -400,9 +400,9 @@ class BudgetPDFService:
                 .notes {{ color: #9ca3af; font-style: italic; }}
 
                 .totals {{
-                    float: right;
-                    width: 300px;
-                    margin-top: 20px;
+                    width: 330px;
+                    margin: 20px 0 0 auto;
+                    break-inside: avoid;
                 }}
                 .totals table {{
                     margin-bottom: 0;
@@ -459,8 +459,11 @@ class BudgetPDFService:
                 .signature-box {{
                     display: inline-block;
                     width: 45%;
-                    margin-right: 5%;
                     vertical-align: top;
+                    break-inside: avoid;
+                }}
+                .signature-box + .signature-box {{
+                    margin-inline-start: 7%;
                 }}
                 .signature-line {{
                     border-bottom: 1px solid #333;
@@ -491,7 +494,7 @@ class BudgetPDFService:
 
                 .footer {{
                     position: fixed;
-                    bottom: 15mm;
+                    bottom: -12mm;
                     left: 20mm;
                     right: 20mm;
                     font-size: 8pt;
@@ -501,6 +504,7 @@ class BudgetPDFService:
                     padding-top: 10px;
                 }}
 
+                @page {{ size: A4; margin: 18mm 20mm 24mm; }}
                 @media print {{
                     body {{ padding: 0; }}
                     .footer {{ position: fixed; }}
@@ -526,7 +530,6 @@ class BudgetPDFService:
                 <div class="budget-info">
                     <div class="budget-number">{labels["budget"]} {budget.budget_number}</div>
                     <div class="budget-meta">
-                        {labels["version"]}: {budget.version}<br>
                         {labels["date"]}: {created_at_str}
                     </div>
                     <span class="status-badge status-{budget.status}">{status_label}</span>
@@ -624,30 +627,13 @@ class BudgetPDFService:
             {BudgetPDFService._render_signature_section(signature, labels, locale, clinic_tz)}
 
             <div class="footer">
-                {labels["generated_by"]} DentalPin | {generated_at}
+                {labels["generated_by"]} Dentum | {generated_at}
             </div>
         </body>
         </html>
         """
 
         return html
-
-    @staticmethod
-    def _html_to_pdf(html_content: str) -> bytes:
-        """Convert HTML to PDF.
-
-        Uses WeasyPrint if available, otherwise returns HTML as fallback.
-        """
-        try:
-            from weasyprint import HTML
-
-            pdf_buffer = BytesIO()
-            HTML(string=html_content).write_pdf(pdf_buffer)
-            return pdf_buffer.getvalue()
-        except ImportError:
-            # WeasyPrint not installed, return HTML content
-            # In production, WeasyPrint should be installed
-            return html_content.encode("utf-8")
 
     @staticmethod
     def _get_labels(locale: str) -> dict:
@@ -1235,7 +1221,7 @@ class BudgetPDFService:
             "signature_method_click_accept": "Электронное подтверждение",
             "signature_method_external": "Внешняя подпись",
             "document_hash": "Хеш документа",
-            "generated_by": "Создано в Dentum",
+            "generated_by": "Создано в",
             "status": {
                 "draft": "Черновик",
                 "sent": "Отправлена",

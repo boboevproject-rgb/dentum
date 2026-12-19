@@ -27,6 +27,8 @@ interface UseApiOptions {
   // routinely semantic ("not signed", probe-style reads) and its
   // handling belongs to the caller.
   errorToast?: boolean
+  // Keep transport errors quiet during a caller-managed status check.
+  transportErrorToast?: boolean
 }
 
 function _withQuery(path: string, query?: UseApiOptions['query']): string {
@@ -155,6 +157,8 @@ export function useApi() {
       ) {
         throw error
       }
+
+      if (options.transportErrorToast === false) throw error
 
       if (fetchError.statusCode && fetchError.statusCode >= 500) {
         toast.add({

@@ -8,6 +8,7 @@ const props = defineProps<{
   config: MultiToothTreatmentConfig
   teeth: number[]
   status: TreatmentStatus
+  saving?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -54,7 +55,7 @@ watch(
 )
 
 function toggleRole(tooth: number) {
-  if (!isBridge.value) return
+  if (props.saving || !isBridge.value) return
   const current = roles.value[tooth] ?? 'pontic'
   roles.value = { ...roles.value, [tooth]: current === 'pillar' ? 'pontic' : 'pillar' }
 }
@@ -69,11 +70,13 @@ const pillarCount = computed(() =>
 )
 
 function handleCancel() {
+  if (props.saving) return
   emit('cancel')
   emit('update:open', false)
 }
 
 function handleConfirm() {
+  if (props.saving) return
   if (isBridge.value) {
     if (pillarCount.value < 1) {
       toast.add({ title: t('odontogram.multiTooth.needPillar'), color: 'warning' })
@@ -93,7 +96,9 @@ function handleConfirm() {
 <template>
   <UModal
     :open="open"
-    @update:open="emit('update:open', $event)"
+    :dismissible="!saving"
+    :title="t(config.labelKey)"
+    @update:open="handleCancel"
   >
     <template #content>
       <div class="p-6 space-y-4 max-w-md">
@@ -148,12 +153,14 @@ function handleConfirm() {
         <div class="flex justify-end gap-2 pt-2">
           <UButton
             variant="ghost"
+            :disabled="saving"
             @click="handleCancel"
           >
             {{ t('common.cancel') }}
           </UButton>
           <UButton
             color="primary"
+            :loading="saving"
             @click="handleConfirm"
           >
             {{ t('common.confirm') }}
