@@ -81,9 +81,17 @@ def test_footer_prints_real_time_in_clinic_timezone(monkeypatch) -> None:
     assert str(captured["tz"]) == "Europe/Madrid"
 
 
-def test_footer_falls_back_to_utc_on_bad_timezone() -> None:
-    html = _html(_invoice(), _clinic(timezone="Not/AZone"))
-    assert "DentalPin" in html  # rendered without raising
+def test_footer_falls_back_to_utc_on_bad_timezone(monkeypatch) -> None:
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # noqa: ANN001
+            assert tz == UTC
+            return datetime(2026, 8, 18, 15, 42, tzinfo=tz)
+
+    monkeypatch.setattr(pdf_module, "datetime", _FrozenDatetime)
+    html = _html(_invoice(), _clinic(timezone="Not/AZone"), locale="ru")
+    assert "Создано в Dentum | 18/08/2026 15:42" in html
+    assert "DentalPin" not in html
 
 
 def test_vat_rate_formats_like_the_amounts() -> None:
