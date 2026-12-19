@@ -37,7 +37,7 @@ async def thread_for(
         ReceptionThread.peer == peer,
     )
     if lock:
-        query = query.with_for_update()
+        query = query.with_for_update().execution_options(populate_existing=True)
     return (await db.scalars(query)).one()
 
 
@@ -171,7 +171,9 @@ async def _recognize(note: VoiceNote) -> None:
         # Even the URL in a provider exception can contain a signed download token.
         logger.warning("Voice note needs staff (%s)", type(exc).__name__)
     async with async_session_maker.begin() as db:
-        event = await db.get(ReceptionEvent, note.event_id, with_for_update=True)
+        event = await db.get(
+            ReceptionEvent, note.event_id, with_for_update=True, populate_existing=True
+        )
         if not event or event.status != "transcribing":
             return
         data = unpack(event.payload)
@@ -192,6 +194,7 @@ async def _next(
         select(ReceptionThread)
         .where(ReceptionThread.id == thread_id)
         .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
     )
     if not thread:
         return None
@@ -205,6 +208,7 @@ async def _next(
         .order_by(ReceptionEvent.created_at, ReceptionEvent.id)
         .limit(1)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if not event or (expected_event and event.id != expected_event):
         return None
@@ -295,8 +299,10 @@ async def _process(thread_id: UUID) -> None:
         return
     event_id, cfg, sender, reply, ts = work
     async with async_session_maker.begin() as db:
-        thread = await db.get(ReceptionThread, thread_id, with_for_update=True)
-        event = await db.get(ReceptionEvent, event_id, with_for_update=True)
+        thread = await db.get(
+            ReceptionThread, thread_id, with_for_update=True, populate_existing=True
+        )
+        event = await db.get(ReceptionEvent, event_id, with_for_update=True, populate_existing=True)
         if not event or event.status != "sending":
             return
         latest = await read(db, event.clinic_id)

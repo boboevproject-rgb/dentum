@@ -99,6 +99,7 @@ async def resolve(thread_id: UUID, ctx: Context, db: Db) -> ApiResponse[dict]:
             ReceptionThread.status == "handoff",
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if not row:
         raise HTTPException(404, "handoff_not_found")
