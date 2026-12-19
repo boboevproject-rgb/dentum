@@ -112,8 +112,15 @@ onMounted(() => {
       </div>
     </header>
 
+    <UAlert
+      v-if="onboarding.loadFailed.value"
+      color="warning"
+      variant="subtle"
+      :title="t('errors.loadFailed')"
+      :actions="[{ label: t('common.retry'), onClick: () => onboarding.refresh(true) }]"
+    />
     <div
-      v-if="!onboarding.loaded.value"
+      v-else-if="!onboarding.loaded.value"
       class="space-y-2 py-1"
       aria-busy="true"
     >

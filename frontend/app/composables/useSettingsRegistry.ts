@@ -490,16 +490,20 @@ export function useSettingsRegistry() {
   const skipRule = (id: string) => patchOnboarding({ skip: [id] })
   const unskipRule = (id: string) => patchOnboarding({ unskip: [id] })
 
-  /** Run every visible rule's ``load`` (best effort, in parallel) so ``when`` sees fresh data. */
-  async function loadGettingStarted(): Promise<void> {
+  /** Optional checks are best effort. An unknown required step cannot count as completed. */
+  async function loadGettingStarted(): Promise<boolean> {
     // Same gate as isPageVisible (#326): rules of baked-but-uninstalled
     // modules used to fire their API calls on every onboarding refresh
     // (guaranteed 403/404 round-trips).
     const visible = _rules.filter(r => isRuleVisible(r))
     // `version` is captured synchronously (Nuxt context) — after the await
     // `useState` would be unavailable and the bump silently lost.
-    await Promise.allSettled(visible.map(r => nuxtApp.runWithContext(() => r.load?.(api))))
+    const results = await Promise.allSettled(visible.map(async r => nuxtApp.runWithContext(() => r.load?.(api))))
     version.value = version.value + 1
+    const skipped = onboardingState.value.skipped ?? {}
+    return visible.every((rule, i) =>
+      rule.optional || rule.id in skipped || results[i]?.status === 'fulfilled'
+    )
   }
 
   return {

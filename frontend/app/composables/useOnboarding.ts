@@ -15,6 +15,7 @@ const REFRESH_THROTTLE_MS = 30_000
 
 export function useOnboarding() {
   const registry = useSettingsRegistry()
+  const clinic = useClinic()
   const route = useRoute()
   const { can } = usePermissions()
 
@@ -22,7 +23,10 @@ export function useOnboarding() {
   const refreshing = useState<boolean>('onboarding:refreshing', () => false)
   // Rules with `load` read as "resolved" until their data arrives — don't
   // trust progress / completion before the first refresh finished.
-  const loaded = useState<boolean>('onboarding:loaded', () => false)
+  const checksPassed = useState<boolean | null>('onboarding:checks-passed', () => null)
+  const loaded = computed(() => checksPassed.value === true && !!clinic.currentClinic.value)
+  const loadFailed = computed(() => checksPassed.value !== null
+    && !loaded.value && !refreshing.value && !clinic.isLoading.value)
   const activeModalId = useState<string | null>('onboarding:modal', () => null)
 
   const isAdmin = computed(() => can('admin.clinic.write'))
@@ -38,17 +42,17 @@ export function useOnboarding() {
     total: required.value.length
   }))
   const isComplete = computed(() =>
-    loaded.value && required.value.length > 0 && pendingRequired.value.length === 0
+    loaded.value && !refreshing.value && required.value.length > 0 && pendingRequired.value.length === 0
   )
 
   async function refresh(force = false): Promise<void> {
     if (refreshing.value) return
-    if (!force && Date.now() - lastRefreshAt.value < REFRESH_THROTTLE_MS) return
+    if (!force && loaded.value && Date.now() - lastRefreshAt.value < REFRESH_THROTTLE_MS) return
     refreshing.value = true
     try {
-      await registry.loadGettingStarted()
+      if (force && !clinic.currentClinic.value) await clinic.fetchClinic()
+      checksPassed.value = await registry.loadGettingStarted()
       lastRefreshAt.value = Date.now()
-      loaded.value = true
     } finally {
       refreshing.value = false
     }
@@ -140,6 +144,7 @@ export function useOnboarding() {
     progress,
     isComplete,
     loaded,
+    loadFailed,
     refresh,
     refreshing,
     // guided mode

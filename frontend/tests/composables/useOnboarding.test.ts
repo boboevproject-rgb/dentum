@@ -23,7 +23,7 @@ describe('useOnboarding', () => {
     const { registerGettingStartedRule, unregisterGettingStartedRule } = await import('~/composables/useSettingsRegistry')
     // Built-in setup steps are tested separately. Remove them so these
     // assertions cover only the four rules registered by this suite.
-    for (const id of ['clinic-info-incomplete', 'no-cabinets', 'team', 'verifactu', 'a', 'b', 'c', 'opt']) {
+    for (const id of ['clinic-info-incomplete', 'no-cabinets', 'team', 'verifactu', 'a', 'b', 'c', 'opt', 'probe']) {
       unregisterGettingStartedRule(id)
     }
     registerGettingStartedRule({ id: 'b', labelKey: 'b', to: '/b', order: 20, when: () => true })
@@ -69,6 +69,32 @@ describe('useOnboarding', () => {
     useState('clinic:current').value = clinic({ dismissed_at: '2026-01-01T00:00:00Z' })
     await nextTick()
     expect(onboarding.isDismissed.value).toBe(true)
+  })
+
+  it('never completes without a clinic or while a required check has failed', async () => {
+    const { registerGettingStartedRule } = await import('~/composables/useSettingsRegistry')
+    let timeout = true
+    registerGettingStartedRule({
+      id: 'probe', labelKey: 'probe', to: '/probe',
+      load: async () => {
+        if (timeout) throw new Error('timeout')
+      },
+      when: () => false
+    })
+    const onboarding = await runInSetup(() => useOnboarding())
+    const current = useState('clinic:current')
+    current.value = clinic({ skipped: { b: '2026-01-01', c: '2026-01-01' } })
+    await onboarding.refresh(true)
+    expect(onboarding.loadFailed.value).toBe(true)
+    expect(onboarding.isComplete.value).toBe(false)
+
+    timeout = false
+    await onboarding.refresh(true)
+    expect(onboarding.loadFailed.value).toBe(false)
+    expect(onboarding.isComplete.value).toBe(true)
+    current.value = null
+    expect(onboarding.loaded.value).toBe(false)
+    expect(onboarding.isComplete.value).toBe(false)
   })
 
   it('builds guided-mode routes with the onboarding query flag', async () => {
