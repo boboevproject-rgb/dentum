@@ -262,7 +262,9 @@ class BudgetPDFService:
         # Validity period
         valid_from = budget.valid_from.strftime("%d/%m/%Y") if budget.valid_from else "-"
         valid_until = (
-            budget.valid_until.strftime("%d/%m/%Y") if budget.valid_until else labels["no_expiry"]
+            f"{labels['until']} {budget.valid_until:%d/%m/%Y}"
+            if budget.valid_until
+            else f"({labels['no_expiry']})"
         )
 
         # Arabic mirrors the whole document; every other host locale is
@@ -610,7 +612,7 @@ class BudgetPDFService:
 
             <div class="validity">
                 <strong>{labels["validity"]}:</strong>
-                {labels["from"]} {valid_from} {labels["until"]} {valid_until}
+                {labels["from"]} {valid_from} {valid_until}
             </div>
 
             {

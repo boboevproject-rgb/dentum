@@ -20,7 +20,9 @@ from app.modules.catalog.pricing import (
 
 from .constants import (
     ATOMIC_MULTI_TOOTH_TYPES,
+    TREATMENTS_BY_CATEGORY,
     ToothCondition,
+    TreatmentClinicalCategory,
     TreatmentStatus,
     TreatmentType,
     get_tooth_type,
@@ -815,6 +817,7 @@ class TreatmentService:
         notes: str | None = None,
         surfaces: list[str] | None = None,
         catalog_item_id: UUID | None = None,
+        clinical_type: str | None = None,
     ) -> Treatment | None:
         treatment = await TreatmentService._get_for_update(db, clinic_id, treatment_id)
         if not treatment:
@@ -826,8 +829,18 @@ class TreatmentService:
             old_status,
         )
         replacement = None
-        clinical_type = treatment.clinical_type
-        if catalog_item_id is not None and catalog_item_id != treatment.catalog_item_id:
+        new_type = treatment.clinical_type
+        if clinical_type is not None:
+            # Nonbillable findings such as caries have no catalog UUID. Never let a
+            # raw type bypass the clinic's catalog for a priced procedure.
+            if catalog_item_id is not None:
+                raise ValueError("Choose a built-in finding or a catalog item, not both")
+            if not diagnosis:
+                raise ValueError("Only directly recorded single-tooth diagnoses may be corrected")
+            if clinical_type not in TREATMENTS_BY_CATEGORY[TreatmentClinicalCategory.DIAGNOSTICO]:
+                raise ValueError("Select a built-in diagnostic finding")
+            new_type = clinical_type
+        elif catalog_item_id is not None and catalog_item_id != treatment.catalog_item_id:
             if not diagnosis:
                 raise ValueError("Only directly recorded single-tooth diagnoses may be corrected")
             replacement = await TreatmentService._load_catalog_item(db, clinic_id, catalog_item_id)
@@ -841,11 +854,12 @@ class TreatmentService:
                 or mapping.odontogram_treatment_type in ATOMIC_MULTI_TOOTH_TYPES
             ):
                 raise ValueError("Select an active tooth diagnosis with an odontogram mapping")
-            clinical_type = mapping.odontogram_treatment_type
-            if surfaces is None:
-                surfaces = []
+            new_type = mapping.odontogram_treatment_type
+        type_changed = replacement is not None or new_type != treatment.clinical_type
+        if type_changed and surfaces is None:
+            surfaces = []
         if diagnosis and (
-            replacement is not None
+            type_changed
             or (notes is not None and notes != treatment.notes)
             or (surfaces is not None and surfaces != (treatment.teeth[0].surfaces or []))
         ):
@@ -859,7 +873,7 @@ class TreatmentService:
                     tooth_number=treatment.teeth[0].tooth_number,
                     change_type="diagnosis_changed",
                     old_condition=treatment.clinical_type,
-                    new_condition=clinical_type,
+                    new_condition=new_type,
                     changed_by=user_id,
                     changed_at=now,
                     diagnosis_before=previous.model_dump(mode="json"),
@@ -867,12 +881,15 @@ class TreatmentService:
             )
             treatment.updated_at = now
 
-        if replacement is not None:
+        if type_changed:
             treatment.catalog_item = replacement
-            treatment.clinical_type = clinical_type
+            treatment.clinical_type = new_type
             treatment.vat_rate_snapshot = (
-                replacement.vat_type_rel.rate if replacement.vat_type_rel else None
+                replacement.vat_type_rel.rate if replacement and replacement.vat_type_rel else None
             )
+            if replacement is None:
+                treatment.price_snapshot = None
+                treatment.duration_snapshot = None
 
         if status is not None and status != old_status:
             treatment.status = status

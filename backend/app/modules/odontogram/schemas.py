@@ -388,6 +388,11 @@ class TreatmentUpdate(BaseModel):
     catalog_item_id: UUID | None = Field(
         default=None, description="Correct a directly recorded single-tooth diagnosis"
     )
+    clinical_type: str | None = Field(
+        default=None,
+        max_length=30,
+        description="Built-in diagnostic finding without a catalog item",
+    )
     notes: str | None = None
     surfaces: list[str] | None = None
 

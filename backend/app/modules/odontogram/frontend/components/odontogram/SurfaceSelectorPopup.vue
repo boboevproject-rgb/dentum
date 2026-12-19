@@ -3,7 +3,7 @@ import type { Surface, Treatment, TreatmentStatus, TreatmentType, TreatmentUpdat
 import { getTreatmentDisplayName } from '~~/app/utils/treatmentView'
 import { correctableDiagnosis, diagnosisChanges } from '../clinical/diagnosisReview'
 import { getOcclusalPath, getLateralPath, isUpperTooth, getToothTransform, TREATMENT_COLORS } from './ToothSVGPaths'
-import { getToothNameKey, getToothPositionKeys } from '~~/app/config/odontogramConstants'
+import { getCategoryForTreatment, getToothNameKey, getToothPositionKeys } from '~~/app/config/odontogramConstants'
 
 const props = defineProps<{
   open: boolean
@@ -106,7 +106,8 @@ function confirmDeletion() {
 }
 
 const invalidReplacement = computed(() => !!editing.value && !selectedCatalogItemId.value
-  && selectedTreatment.value !== editing.value.clinical_type)
+  && selectedTreatment.value !== editing.value.clinical_type
+  && getCategoryForTreatment(selectedTreatment.value ?? '') !== 'diagnostico')
 
 // All surfaces
 const allSurfaces: Surface[] = ['M', 'D', 'O', 'V', 'L']
@@ -253,7 +254,8 @@ function handleConfirm() {
     if (props.readonly || !selectedTreatment.value || duplicate.value || invalidReplacement.value) return
     if (editing.value) {
       emit('update-diagnosis', editing.value.id,
-        diagnosisChanges(editing.value, notes.value, selectedSurfaces.value, selectedCatalogItemId.value))
+        diagnosisChanges(editing.value, notes.value, selectedSurfaces.value,
+          selectedCatalogItemId.value, selectedTreatment.value as TreatmentType))
     } else {
       emit('confirm', [...selectedSurfaces.value])
     }

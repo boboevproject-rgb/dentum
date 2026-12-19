@@ -334,6 +334,40 @@ async def test_create_treatment_and_plan_item_atomically(
 
 
 @pytest.mark.asyncio
+async def test_create_bridge_with_roles_in_plan(
+    client: AsyncClient, auth_headers: dict[str, str], setup: dict
+) -> None:
+    plans = "/api/v1/treatment_plan/treatment-plans"
+    plan = await client.post(plans, headers=auth_headers, json={"patient_id": setup["patient_id"]})
+    plan_id = plan.json()["data"]["id"]
+    teeth = [
+        {"tooth_number": 11, "role": "pillar"},
+        {"tooth_number": 12, "role": "pontic"},
+        {"tooth_number": 13, "role": "pillar"},
+    ]
+    response = await client.post(
+        f"{plans}/{plan_id}/items",
+        headers=auth_headers,
+        json={
+            "create_treatment": {
+                "scope": "multi_tooth",
+                "clinical_type": "bridge",
+                "teeth": teeth,
+            }
+        },
+    )
+    assert response.status_code == 201, response.text
+    treatment = response.json()["data"]["treatment"]
+    assert treatment["status"] == "planned"
+    assert treatment["clinical_type"] == "bridge"
+    assert {t["tooth_number"]: t["role"] for t in treatment["teeth"]} == {
+        11: "pillar",
+        12: "pontic",
+        13: "pillar",
+    }
+
+
+@pytest.mark.asyncio
 async def test_create_plan_item_rolls_back_invalid_treatment(
     client: AsyncClient,
     auth_headers: dict[str, str],

@@ -409,6 +409,7 @@ async def update_treatment(
             user_id=ctx.user_id,
             status=data.status,
             catalog_item_id=data.catalog_item_id,
+            clinical_type=data.clinical_type,
             notes=data.notes,
             surfaces=data.surfaces,
         )

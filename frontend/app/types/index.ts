@@ -543,6 +543,7 @@ export interface TreatmentCreate {
  *  treatments like fillings) and triggers a price/duration recompute. */
 export interface TreatmentUpdate {
   catalog_item_id?: string
+  clinical_type?: ClinicalType
   status?: TreatmentStatus
   notes?: string
   surfaces?: Surface[]

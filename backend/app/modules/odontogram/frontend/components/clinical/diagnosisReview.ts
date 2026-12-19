@@ -18,9 +18,11 @@ export function correctableDiagnosis(row: Treatment) {
 }
 
 export function diagnosisChanges(
-  row: Treatment, notes: string, surfaces: Surface[], catalogItemId: string | null
+  row: Treatment, notes: string, surfaces: Surface[], catalogItemId: string | null,
+  clinicalType: Treatment['clinical_type']
 ): TreatmentUpdate {
   const changes: TreatmentUpdate = { notes: notes.trim(), surfaces: [...surfaces] }
   if (catalogItemId && catalogItemId !== row.catalog_item_id) changes.catalog_item_id = catalogItemId
+  if (!catalogItemId && clinicalType !== row.clinical_type) changes.clinical_type = clinicalType
   return changes
 }

@@ -1,5 +1,6 @@
 """Tests for the budget module."""
 
+import hashlib
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -729,6 +730,44 @@ async def test_accept_budget(client: AsyncClient, auth_headers: dict, budget_cli
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["status"] == "accepted"
+
+
+@pytest.mark.asyncio
+async def test_acceptance_persists_hash_of_signed_pdf(
+    client: AsyncClient,
+    auth_headers: dict,
+    budget_clinic_setup: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Exercise the real clinic, template and signing workflow, replacing only
+    # the native renderer so the digest can be compared to known bytes.
+    rendered = []
+    pdf = b"%PDF-1.7\n% signed budget\n%%EOF\n"
+
+    def render(html: str) -> bytes:
+        rendered.append(html)
+        return pdf
+
+    monkeypatch.setattr("app.modules.budget.pdf.render_pdf", render)
+    budget_id = await _draft_budget(client, auth_headers, budget_clinic_setup)
+    path = f"/api/v1/budget/budgets/{budget_id}"
+    item = await client.post(
+        f"{path}/items",
+        json={"catalog_item_id": budget_clinic_setup["catalog_item_id"], "quantity": 1},
+        headers=auth_headers,
+    )
+    assert item.status_code == 201, item.text
+    accepted = await client.post(
+        f"{path}/accept",
+        json={"signature": {"signed_by_name": "Test Signer", "relationship_to_patient": "patient"}},
+        headers=auth_headers,
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert len(rendered) == 1
+    assert "Test Signer" in rendered[0] and "Tratamiento Test" in rendered[0]
+    signature = await client.get(f"{path}/signature", headers=auth_headers)
+    assert signature.status_code == 200, signature.text
+    assert signature.json()["data"]["document_hash"] == hashlib.sha256(pdf).hexdigest()
 
 
 @pytest.mark.asyncio

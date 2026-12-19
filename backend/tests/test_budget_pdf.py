@@ -20,6 +20,10 @@ def test_russian_budget_heading_has_date_but_no_version():
     assert "20/09/2026" in html
     assert "Версия:" not in html
     assert budget.version == 1
+    budget.valid_until = None
+    no_expiry = BudgetPDFService._generate_html(budget, _clinic(), False, "ru")
+    assert "(без срока действия)" in no_expiry
+    assert "по без срока" not in no_expiry
 
 
 def test_missing_renderer_never_returns_html_as_pdf(monkeypatch):

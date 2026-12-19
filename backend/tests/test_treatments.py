@@ -713,6 +713,15 @@ async def test_diagnosis_correction_preserves_links_and_historical_snapshot(
     row.performed_at = row.recorded_at = before
     await db_session.commit()
     link = f"{base}/treatments/{original['id']}"
+    builtin = await client.put(
+        link, headers=auth_headers, json={"clinical_type": "incipient_caries", "surfaces": ["M"]}
+    )
+    assert builtin.status_code == 200, builtin.text
+    finding = builtin.json()["data"]
+    assert finding["id"] == original["id"]
+    assert finding["clinical_type"] == "incipient_caries"
+    assert finding["teeth"][0]["surfaces"] == ["M"]
+    assert finding["catalog_item_id"] is None and finding["price_snapshot"] is None
     saved = await client.put(
         link,
         headers=auth_headers,
@@ -722,6 +731,7 @@ async def test_diagnosis_correction_preserves_links_and_historical_snapshot(
     changed = saved.json()["data"]
     assert changed["clinical_type"] == "filling_composite"
     assert changed["catalog_item"]["id"] == setup["filling_id"]
+    assert changed["catalog_item_id"] == setup["filling_id"]
     assert changed["price_snapshot"] == "80.00"
     assert changed["id"] == original["id"]
     assert changed["teeth"][0]["id"] == original["teeth"][0]["id"]
@@ -734,6 +744,13 @@ async def test_diagnosis_correction_preserves_links_and_historical_snapshot(
     assert switched.status_code == 200
     assert switched.json()["data"]["teeth"][0]["surfaces"] == []
     assert switched.json()["data"]["price_snapshot"] == "500.00"
+    cleared = await client.put(link, headers=auth_headers, json={"clinical_type": "pulpitis"})
+    assert cleared.status_code == 200, cleared.text
+    current = (await client.get(link, headers=auth_headers)).json()["data"]
+    assert current["clinical_type"] == "pulpitis"
+    assert current["catalog_item_id"] is None and current["catalog_item"] is None
+    assert current["price_snapshot"] is None and current["duration_snapshot"] is None
+    assert current["vat_rate_snapshot"] is None
     yesterday = (datetime.now(UTC) - timedelta(days=2)).date()
     history = await client.get(f"{patient}/odontogram/at?date={yesterday}", headers=auth_headers)
     assert history.status_code == 200, history.text
@@ -743,7 +760,7 @@ async def test_diagnosis_correction_preserves_links_and_historical_snapshot(
     assert prior["notes"] == "first"
     events = (await client.get(f"{patient}/history", headers=auth_headers)).json()["data"]
     corrections = [e for e in events if e["change_type"] == "diagnosis_changed"]
-    assert len(corrections) == 2
+    assert len(corrections) == 4
     assert corrections[0]["changed_by"] == setup["user_id"]
     assert "diagnosis_before" not in corrections[0]
     assert (await client.delete(link, headers=auth_headers)).status_code == 204
@@ -786,6 +803,14 @@ async def test_only_standalone_diagnoses_can_change_to_a_compatible_clinic_item(
         for target in targets:
             response = await client.put(
                 link, headers=auth_headers, json={"catalog_item_id": target, "notes": "never saved"}
+            )
+            assert response.status_code == 400, response.text
+        for correction in [
+            {"clinical_type": "pulpitis", "catalog_item_id": setup["crown_id"]},
+            {"clinical_type": "pulpitis" if overrides else "crown"},
+        ]:
+            response = await client.put(
+                link, headers=auth_headers, json={**correction, "notes": "never saved"}
             )
             assert response.status_code == 400, response.text
         current = (await client.get(link, headers=auth_headers)).json()["data"]

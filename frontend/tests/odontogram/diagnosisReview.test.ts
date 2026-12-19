@@ -45,10 +45,18 @@ describe('diagnosis corrections', () => {
   it('replaces only selected fields and sends explicit empty values to clear a note or surface', () => {
     const original = diagnosis('a')
     const surfaces: Surface[] = ['M']
-    const edit = diagnosisChanges(original, ' Example ', surfaces, 'other')
+    const edit = diagnosisChanges(original, ' Example ', surfaces, 'other', 'filling_composite')
     surfaces.push('V')
     expect(edit).toEqual({ surfaces: ['M'], notes: 'Example', catalog_item_id: 'other' })
-    expect(diagnosisChanges(original, '', [], 'original')).toEqual({ notes: '', surfaces: [] })
+    expect(diagnosisChanges(original, '', [], 'original', 'caries')).toEqual({ notes: '', surfaces: [] })
     expect(original.teeth[0]?.surfaces).toEqual(['V'])
+  })
+
+  it('corrects built-in findings by clinical type without assigning a priced procedure', () => {
+    const original = { ...diagnosis('a'), catalog_item_id: null }
+    expect(diagnosisChanges(original, 'note', ['M'], null, 'incipient_caries')).toEqual({
+      clinical_type: 'incipient_caries', notes: 'note', surfaces: ['M']
+    })
+    expect(diagnosisChanges(original, 'note', ['M'], null, 'caries')).toEqual({ notes: 'note', surfaces: ['M'] })
   })
 })

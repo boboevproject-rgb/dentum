@@ -742,6 +742,7 @@ class TreatmentPlanService:
         treatment_id = data.get("treatment_id")
         create_treatment = data.get("create_treatment")
         if create_treatment is not None:
+            from app.modules.odontogram.schemas import ToothInput
             from app.modules.odontogram.service import TreatmentService
 
             if user_id is None:
@@ -755,7 +756,9 @@ class TreatmentPlanService:
                 catalog_item_id=create_treatment.get("catalog_item_id"),
                 clinical_type=create_treatment.get("clinical_type"),
                 tooth_numbers=create_treatment.get("tooth_numbers") or [],
-                teeth=create_treatment.get("teeth"),
+                # Both plan endpoints dump nested teeth to dicts. Restore the
+                # typed inputs expected by the odontogram, including bridge roles.
+                teeth=[ToothInput.model_validate(t) for t in create_treatment.get("teeth") or []],
                 common_surfaces=create_treatment.get("surfaces"),
                 status="planned",
                 notes=create_treatment.get("notes"),
