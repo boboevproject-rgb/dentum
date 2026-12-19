@@ -57,7 +57,8 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(github.ref_name == 'production' && '[1,2,3,4,5,6]' || '[1]') }}
-    runs-on: ubuntu-latest
+    # Match the deployment runner and avoid image changes between releases.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:15-alpine
