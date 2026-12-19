@@ -24,7 +24,9 @@ export function useModuleAdmin() {
   const modules = ref<ModuleInfo[]>([])
   const status = ref<ModuleStatus | null>(null)
   const doctor = ref<ModuleDoctorReport | null>(null)
-  const loading = ref(false)
+  // The first refresh runs on mount. Keep the initial server render on
+  // the skeleton so hydration never replaces an editable search field.
+  const loading = ref(true)
   const applying = ref(false)
   const error = ref<string | null>(null)
 

@@ -10,7 +10,12 @@ test.describe('admin sees module manager', () => {
   test.use({ role: 'admin' })
 
   test('admin loads /settings/modules and sees module cards', async ({ loggedIn }) => {
-    await loggedIn.goto('/settings/modules')
+    const initial = await loggedIn.goto('/settings/modules')
+    expect(initial?.ok()).toBe(true)
+    // A search box in the server HTML would be replaced by the loading
+    // skeleton on mount, dropping searches typed on a cold page.
+    const html = await initial!.text()
+    expect(/<input\b[^>]*placeholder="(?:search modules|buscar módulos)/i.test(html)).toBe(false)
 
     // Page title (ES or EN, depending on user locale).
     await expect(
@@ -19,13 +24,15 @@ test.describe('admin sees module manager', () => {
 
     // Search for "patients" — modules are alphabetical and there are
     // ~50 of them, so patients lands on page 2 at PAGE_SIZE = 20.
-    await loggedIn.getByPlaceholder(/buscar módulos|search modules/i).fill('patients')
+    const search = loggedIn.getByPlaceholder(/buscar módulos|search modules/i)
+    await search.fill('patients')
 
     // At least one of the core modules must be listed — they are always
     // discovered, so this is a deterministic smoke check.
     await expect(
       loggedIn.getByRole('heading', { level: 3, name: /^patients$/ })
     ).toBeVisible()
+    await expect(search).toHaveValue('patients')
   })
 })
 
