@@ -171,7 +171,13 @@ async def voice(request: Request, clinic_id: UUID, db: Db, turn: str = "") -> Re
         raise HTTPException(403, "verification_failed")
     call = params["CallSid"]
     sender = params.get("From", "")
-    if not PHONE.fullmatch(sender):
+    # Some mobile and fixed-line operators substitute the forwarding number
+    # for caller ID. Do not create patient profiles using a clinic number.
+    if not PHONE.fullmatch(sender) or sender in {
+        params.get("ForwardedFrom"),
+        cfg.get("voice_number"),
+        cfg.get("handoff_number"),
+    }:
         sender = ""
     thread = await inbox.thread_for(db, clinic_id, "voice", call)
     key = opaque(clinic_id, "voice", call, turn)

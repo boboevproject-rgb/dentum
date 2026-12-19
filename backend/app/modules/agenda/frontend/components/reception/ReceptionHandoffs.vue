@@ -101,13 +101,13 @@ onMounted(refresh)
         </p>
         <p
           v-if="item.text"
-          class="text-sm whitespace-pre-wrap break-words"
+          class="min-w-0 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
         >
           {{ item.text }}
         </p>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <span
-            class="text-sm"
+            class="min-w-0 text-sm [overflow-wrap:anywhere]"
             :class="item.reason === 'urgent' ? 'text-error font-semibold' : 'text-muted'"
           >{{ te('aiReception.reason.' + item.reason) ? t('aiReception.reason.' + item.reason) : t('aiReception.review') }}</span>
           <div

@@ -1,6 +1,8 @@
 """Durable Meta inbox, per-sender serialization and encrypted short-lived state."""
 
+import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -11,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth.models import Clinic
 from app.database import async_session_maker
 
-from . import channels, engine
+from . import channels, engine, transcription
 from .models import ReceptionEvent, ReceptionThread
 from .settings import opaque, pack, read, unpack
 
@@ -59,6 +61,8 @@ async def queue(
                     {
                         "sender": item.sender,
                         "text": item.text,
+                        "audio_ref": item.audio_ref,
+                        "audio_mime": item.audio_mime,
                         "unsupported": item.unsupported,
                         "timestamp": item.timestamp,
                         "revision": config["revision"],
@@ -135,7 +139,55 @@ async def answer_for(
         return handoff("error")
 
 
-async def _next(db: AsyncSession, thread_id: UUID) -> tuple[UUID, dict, str, str, int] | None:
+@dataclass(frozen=True, repr=False)
+class VoiceNote:
+    event_id: UUID
+    config: dict
+    channel: str
+    reference: str
+    mime: str
+
+
+# Keep the database pool free while downloading/transcribing voice notes.
+# An in-flight note holds its place in the sender's queue, not a DB lock.
+_audio_slots = asyncio.Semaphore(2)
+
+
+async def _recognize(note: VoiceNote) -> None:
+    transcript = ""
+    try:
+        async with asyncio.timeout(55), _audio_slots:
+            audio, mime = await channels.fetch_audio(
+                note.config, note.channel, note.reference, note.mime
+            )
+            async with async_session_maker() as db:
+                event = await db.get(ReceptionEvent, note.event_id)
+                if not event or event.status != "transcribing":
+                    return
+                current = await read(db, event.clinic_id)
+            if current.get("revision") == note.config["revision"]:
+                transcript = (await transcription.transcribe(note.config, audio, mime)).strip()
+    except Exception as exc:
+        # Even the URL in a provider exception can contain a signed download token.
+        logger.warning("Voice note needs staff (%s)", type(exc).__name__)
+    async with async_session_maker.begin() as db:
+        event = await db.get(ReceptionEvent, note.event_id, with_for_update=True)
+        if not event or event.status != "transcribing":
+            return
+        data = unpack(event.payload)
+        data.pop("audio_ref", None)
+        data.pop("audio_mime", None)
+        data["voice_note"] = True
+        if 0 < len(transcript) <= 1000:
+            data["text"] = transcript
+        else:
+            data["audio_error"] = "transcription_failed"
+        event.payload, event.status = pack(data), "pending"
+
+
+async def _next(
+    db: AsyncSession, thread_id: UUID, expected_event: UUID | None = None
+) -> tuple[UUID, dict, str, str, int] | VoiceNote | None:
     thread = await db.scalar(
         select(ReceptionThread)
         .where(ReceptionThread.id == thread_id)
@@ -148,13 +200,13 @@ async def _next(db: AsyncSession, thread_id: UUID) -> tuple[UUID, dict, str, str
         .where(
             ReceptionEvent.thread_id == thread.id,
             ReceptionEvent.clinic_id == thread.clinic_id,
-            ReceptionEvent.status.in_(["pending", "sending"]),
+            ReceptionEvent.status.in_(["pending", "sending", "transcribing"]),
         )
         .order_by(ReceptionEvent.created_at, ReceptionEvent.id)
         .limit(1)
         .with_for_update()
     )
-    if not event:
+    if not event or (expected_event and event.id != expected_event):
         return None
     cfg = await read(db, event.clinic_id)
     data = unpack(event.payload)
@@ -177,8 +229,13 @@ async def _next(db: AsyncSession, thread_id: UUID) -> tuple[UUID, dict, str, str
         remember(thread, cfg, handoff("delivery_failed"), sender, text)
         event.status, event.payload = "expired", ""
         return None
+    if event.status == "transcribing":
+        if data.get("started_at", 0) > datetime.now(UTC).timestamp() - 180:
+            return None
+        # An interrupted transcription must not get charged twice.
+        data["audio_error"] = "transcription_failed"
     if thread.status == "handoff":
-        _follow_up(thread, text)
+        _follow_up(thread, text or ("[Голосовое сообщение]" if data.get("audio_ref") else ""))
     if thread.status == "handoff" or (
         thread.reason == "opt_out" and text.strip().lower() not in RESUME
     ):
@@ -186,18 +243,41 @@ async def _next(db: AsyncSession, thread_id: UUID) -> tuple[UUID, dict, str, str
         return None
     if thread.reason == "opt_out":
         text = "hello" if text.strip().lower() == "start" else "привет"
-    if data["unsupported"]:
+    if data.get("audio_error"):
+        answer = handoff(data["audio_error"])
+    elif data.get("audio_ref"):
+        if not (cfg.get("transcribe_enabled") and cfg.get("openai_api_key")):
+            answer = handoff("audio_disabled")
+        else:
+            data["started_at"] = datetime.now(UTC).timestamp()
+            event.status, event.payload = "transcribing", pack(data)
+            return VoiceNote(
+                event.id, cfg, event.channel, data["audio_ref"], data.get("audio_mime", "")
+            )
+    elif data["unsupported"]:
         answer = handoff("unsupported")
     else:
         # A delayed slot number or a batch of messages arriving before the
         # summary was sent is not a response to the confirmation prompt.
         # Pass an empty answer to repeat the question without booking.
         previous = unpack(thread.payload)
-        if previous.get("state", {}).get("step") == "confirm" and engine.is_confirmation(text):
+        confirming = previous.get("state", {}).get("step") == "confirm" and engine.is_confirmation(
+            text
+        )
+        if confirming and data.get("voice_note"):
+            # Only a typed reply can authorize a booking in a messaging channel.
+            answer = {
+                "status": "active",
+                "state": previous["state"],
+                "text": "Пожалуйста, отправьте «Подтверждаю» текстом. Для отказа напишите «Нет».",
+            }
+        else:
             sent_at = previous.get("prompt_sent_at")
-            if not sent_at or min(data["timestamp"], event.created_at.timestamp()) <= sent_at:
+            if confirming and (
+                not sent_at or min(data["timestamp"], event.created_at.timestamp()) <= sent_at
+            ):
                 text = ""
-        answer = await answer_for(db, thread, cfg, sender, text)
+            answer = await answer_for(db, thread, cfg, sender, text)
     remember(thread, cfg, answer, sender, text)
     event.status = "sending"
     return event.id, cfg, sender, answer["text"], data["timestamp"]
@@ -207,7 +287,11 @@ async def _process(thread_id: UUID) -> None:
     # A confirmation may only leave the clinic after the appointment commit succeeds.
     async with async_session_maker.begin() as db:
         work = await _next(db, thread_id)
-    if not work:
+    if isinstance(work, VoiceNote):
+        await _recognize(work)
+        async with async_session_maker.begin() as db:
+            work = await _next(db, thread_id, work.event_id)
+    if not work or isinstance(work, VoiceNote):
         return
     event_id, cfg, sender, reply, ts = work
     async with async_session_maker.begin() as db:
@@ -261,7 +345,7 @@ async def maintain() -> None:
             await db.scalars(
                 select(ReceptionEvent.thread_id)
                 .where(
-                    ReceptionEvent.status == "sending",
+                    ReceptionEvent.status.in_(("sending", "transcribing")),
                     ReceptionEvent.created_at < now - timedelta(minutes=5),
                 )
                 .limit(30)
@@ -274,7 +358,7 @@ async def maintain() -> None:
         await db.execute(
             delete(ReceptionEvent).where(
                 ReceptionEvent.created_at < now - timedelta(days=2),
-                ReceptionEvent.status.notin_(("pending", "sending")),
+                ReceptionEvent.status.notin_(("pending", "sending", "transcribing")),
             )
         )
         await db.execute(

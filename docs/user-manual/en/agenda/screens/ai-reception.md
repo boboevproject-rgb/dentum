@@ -24,6 +24,8 @@ Clinic administrators can open **Settings → Integrations → AI receptionist**
 3. Enter credentials under **Channels** and save. Copy the separate callback URL for each WhatsApp Business, Instagram or Twilio Voice account into the provider's settings. Keep keys private.
 4. Test a conversation in the preview. The preview cannot contact patients or book appointments. Verify one channel at a time with a test account before using it with patients.
 
+Voice messages in Russian can be transcribed with a separate switch and the same OpenAI key. Enabling it sends audio to OpenAI. Inform patients first. Patients must type their final booking confirmation in a chat. A regular phone call accepts speech or key 1. Check forwarding and caller ID with your mobile or landline provider.
+
 ## Requests for staff
 
 Check this queue for requests for an operator, medical questions, unsupported attachments and failed deliveries. Follow up through the original channel and mark the request resolved. During a phone call, pressing **0** requests a staff member. Set a separate transfer number for live transfers. Disable automatic replies and restore the usual phone routing if the service is unavailable.

@@ -12,6 +12,7 @@ import pytest
 
 from app.modules.agenda.reception.channels import (
     ChannelError,
+    fetch_audio,
     parse_meta,
     send_reply,
     verify_meta,
@@ -35,6 +36,8 @@ CONFIG = {
     "voice_number": "+12025550101",
     "handoff_number": "+12025550102",
 }
+IG_URL = "https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=123&signature=example"
+WA_URL = "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=606&hash=example"
 VOICE_URL = "https://example.org/voice?turn=2&test=%2B"
 
 
@@ -210,3 +213,134 @@ def test_voice_transfer_is_explicit_and_uses_only_configured_destination():
             voice_xml({**config, "handoff_number": number}, VOICE_URL, "Bye", "handoff")
         )
         assert [node.tag for node in xml] == ["Say", "Hangup"]
+
+
+def test_audio_notes_extracted_only_from_supported_single_attachments():
+    now = int(time.time())
+    wa = {
+        "id": "wamid.Voice",
+        "type": "audio",
+        "from": "12025550103",
+        "timestamp": str(now),
+        "audio": {"id": "606", "voice": True, "mime_type": "audio/ogg; codecs=opus"},
+    }
+    value = {
+        "metadata": {"phone_number_id": "101"},
+        "messages": [wa, {**wa, "id": "bad", "audio": {"id": "not-a-media-id"}}],
+    }
+    change = {"field": "messages", "value": value}
+    payload = {"object": "whatsapp_business_account", "entry": [{"changes": [change]}]}
+    note, other = parse_meta(CONFIG, "whatsapp", payload)
+    assert note.audio_ref == "606" and note.audio_mime == "audio/ogg"
+    assert not note.text and not note.unsupported
+    assert not other.audio_ref and other.unsupported
+
+    ig = {"timestamp": now * 1000, "sender": {"id": "303"}, "recipient": {"id": "102"}}
+    attachment = {"type": "audio", "payload": {"url": IG_URL}}
+    messages = [
+        {**ig, "message": {"mid": str(n), "attachments": attachments, "text": "1"}}
+        for n, attachments in enumerate(
+            (
+                [attachment],
+                [attachment, {"type": "image"}],
+                [{"type": "audio", "payload": {"url": "https://example.org/data"}}],
+            )
+        )
+    ]
+    payload = {"object": "instagram", "entry": [{"id": "102", "messaging": messages}]}
+    note, mixed, unknown = parse_meta(CONFIG, "instagram", payload)
+    assert not note.unsupported and note.audio_ref == IG_URL and not note.text
+    assert IG_URL not in repr(note)
+    assert all(m.unsupported and not m.text and not m.audio_ref for m in (mixed, unknown))
+
+
+async def test_audio_scoped_graph_and_signed_instagram_urls(monkeypatch):
+    received = []
+    content = b"OggS" + bytes(32) + b"OpusHead"
+
+    async def media(transport, request):
+        received.append(request)
+        if request.url.host == "graph.facebook.com":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "606",
+                    "file_size": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                    "url": WA_URL,
+                    "mime_type": "audio/ogg",
+                },
+            )
+        return httpx.Response(
+            200, content=content, headers={"content-type": "application/octet-stream"}
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", media)
+    assert await fetch_audio(CONFIG, "whatsapp", "606", "audio/ogg; codecs=opus") == (
+        content,
+        "audio/ogg",
+    )
+    assert await fetch_audio(CONFIG, "instagram", IG_URL) == (content, "audio/ogg")
+    graph, wa, ig = received
+    assert str(graph.url) == "https://graph.facebook.com/v24.0/606?phone_number_id=101"
+    assert str(wa.url) == WA_URL
+    assert str(ig.url) == IG_URL
+    assert graph.headers["authorization"] == wa.headers["authorization"] == "Bearer wa-token"
+    assert "authorization" not in ig.headers
+    assert all(r.method == "GET" and "token" not in str(r.url) for r in received)
+
+
+async def test_audio_rejects_untrusted_urls_and_never_follows_redirects(monkeypatch):
+    requests = []
+
+    async def invalid(transport, request):
+        requests.append(request)
+        if request.url.host == "graph.facebook.com":
+            return httpx.Response(200, json={"id": "606", "url": "https://example.org/media"})
+        return httpx.Response(302, headers={"Location": "https://example.org/private"})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", invalid)
+    for channel, ref in [
+        ("whatsapp", "../606"),
+        ("whatsapp", "606"),
+        ("instagram", "https://lookaside.fbsbx.com@other.test/ig_messaging_cdn/?q=1"),
+        ("instagram", "https://s.fbcdn.net.other.test/a.m4a"),
+        ("instagram", "http://ig.cdninstagram.com/a.m4a"),
+        ("instagram", "https://127.0.0.1/a.mp3"),
+        ("instagram", IG_URL),
+    ]:
+        with pytest.raises(ChannelError) as error:
+            await fetch_audio(CONFIG, channel, ref)
+        assert ref not in str(error.value)
+    assert [r.url.host for r in requests] == ["graph.facebook.com", "lookaside.fbsbx.com"]
+    assert "authorization" not in requests[-1].headers
+
+
+async def test_audio_limits_stream_before_buffering_and_verifies_contents(monkeypatch):
+    class HugeStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(9):
+                yield bytes(1024 * 1024)
+            pytest.fail("stream consumed past 8 MiB")
+
+    responses = iter(
+        [
+            httpx.Response(200, stream=HugeStream()),
+            httpx.Response(200, content=b"not audio", headers={"content-type": "audio/ogg"}),
+            httpx.Response(200, content=b"OggS", headers={"content-type": "audio/mp4"}),
+            httpx.Response(200, json={"id": "606", "url": WA_URL, "sha256": "invalid"}),
+            httpx.Response(200, content=b"OggS"),
+            httpx.Response(200, json={"id": "607", "url": WA_URL}),
+        ]
+    )
+
+    async def media(transport, request):
+        return next(responses)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", media)
+    for error in ["too_large", "unsupported_audio", "unsupported_audio"]:
+        with pytest.raises(ChannelError, match=error):
+            await fetch_audio(CONFIG, "instagram", IG_URL)
+    for _ in range(2):
+        with pytest.raises(ChannelError, match="invalid_media"):
+            await fetch_audio(CONFIG, "whatsapp", "606")

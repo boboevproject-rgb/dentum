@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.core.auth.models import ClinicMembership
 from app.modules.agenda.models import Appointment
-from app.modules.agenda.reception import channels, engine, inbox
+from app.modules.agenda.reception import channels, engine, inbox, transcription
 from app.modules.agenda.reception.models import ReceptionEvent, ReceptionSettings, ReceptionThread
 from app.modules.patients.models import Patient
 
@@ -83,7 +83,7 @@ async def test_setup_preview_and_privacy(client, auth_headers, test_clinic, db_s
             assert res.status_code == 403, (role, method, path)
 
 
-def meta_request(mid, text, *, timestamp=None):
+def meta_request(mid, text, *, timestamp=None, audio_id=None):
     item = {
         "from": INBOUND[1:],
         "id": mid,
@@ -91,6 +91,12 @@ def meta_request(mid, text, *, timestamp=None):
         "type": "text",
         "text": {"body": text},
     }
+    if audio_id:
+        item.pop("text")
+        item.update(
+            type="audio",
+            audio={"id": audio_id, "mime_type": "audio/ogg; codecs=opus", "voice": True},
+        )
     value = {"messages": [item], "metadata": {"phone_number_id": WA_ID}}
     change = {"field": "messages", "value": value}
     raw = json.dumps(
@@ -260,3 +266,100 @@ async def test_disabled_master_never_sends(
     assert (await client.post(route, **incoming)).status_code == 200
     reply.assert_awaited_once()
     assert reply.await_args.args[1] == channel
+
+
+async def test_audio_config_requires_key_and_off_does_not_download(
+    client, auth_headers, test_clinic, monkeypatch
+):
+    fetch = AsyncMock()
+    monkeypatch.setattr(channels, "fetch_audio", fetch)
+    monkeypatch.setattr(channels, "send_reply", AsyncMock())
+    settings_url = BASE + "/settings"
+    changes = {**CONFIG, "transcribe_enabled": True}
+    rejected = await client.put(settings_url, headers=auth_headers, json=changes)
+    assert rejected.status_code == 422
+    saved = await client.put(settings_url, headers=auth_headers, json=CONFIG)
+    assert saved.json()["data"]["transcribe_enabled"] is False
+    route = f"{BASE}/hooks/{test_clinic.id}/whatsapp"
+    assert (await client.post(route, **meta_request("m1", "", audio_id="777"))).status_code == 200
+    fetch.assert_not_awaited()
+    cases = (await client.get(BASE + "/handoffs", headers=auth_headers)).json()["data"]
+    assert len(cases) == 1 and cases[0]["reason"] == "audio_disabled"
+
+
+async def test_audio_booking_requires_typed_confirmation(
+    client, auth_headers, test_clinic, db_session, monkeypatch
+):
+    reply, fetch = AsyncMock(), AsyncMock(return_value=(b"audio", "audio/ogg"))
+    recognize = AsyncMock(side_effect=["Хочу записаться.", "Подтверждаю!"])
+    reserve = AsyncMock(return_value=str(uuid4()))
+    slot = {"start": "2031-01-01T09:00:00+00:00", "zone": "UTC"}
+    monkeypatch.setattr(channels, "fetch_audio", fetch)
+    monkeypatch.setattr(transcription, "transcribe", recognize)
+    monkeypatch.setattr(channels, "send_reply", reply)
+    monkeypatch.setattr(engine, "offers", AsyncMock(return_value=[slot]))
+    monkeypatch.setattr(engine, "reserve", reserve)
+    cfg = {**CONFIG, "transcribe_enabled": True, "openai_api_key": "test-not-real"}
+    saved = await client.put(BASE + "/settings", headers=auth_headers, json=cfg)
+    assert saved.status_code == 200 and "test-not-real" not in saved.text
+    route = f"{BASE}/hooks/{test_clinic.id}/whatsapp"
+    initial = meta_request("m1", "", audio_id="777")
+    for _ in range(2):
+        assert (await client.post(route, **initial)).status_code == 200
+    assert "Выберите" in reply.await_args.args[3]
+    assert fetch.await_args.args[1:] == ("whatsapp", "777", "audio/ogg")
+    assert recognize.await_count == 1
+    for mid, text in (("m2", "1"), ("m3", "Анна Иванова")):
+        assert (await client.post(route, **meta_request(mid, text))).status_code == 200
+    assert "Анна Иванова" in reply.await_args.args[3]
+    msg = meta_request("m4", "", audio_id="778", timestamp=time.time() + 2)
+    assert (await client.post(route, **msg)).status_code == 200
+    reserve.assert_not_awaited()
+    assert "текстом" in reply.await_args.args[3]
+    assert recognize.await_count == 2
+    confirmation = meta_request("m5", "Подтверждаю", timestamp=time.time() + 2)
+    assert (await client.post(route, **confirmation)).status_code == 200
+    reserve.assert_awaited_once()
+    assert "Вы записаны" in reply.await_args.args[3]
+    assert not any(await db_session.scalars(select(ReceptionEvent.payload)))
+
+
+@pytest.mark.parametrize("failed", [True, False])
+async def test_instagram_audio_handoff(client, auth_headers, test_clinic, monkeypatch, failed):
+    fetch = AsyncMock(return_value=(b"audio", "audio/mp4"))
+    recognize = AsyncMock(return_value="У меня болит зуб.")
+    if failed:
+        recognize.side_effect = transcription.TranscriptionError()
+    monkeypatch.setattr(channels, "fetch_audio", fetch)
+    monkeypatch.setattr(transcription, "transcribe", recognize)
+    monkeypatch.setattr(channels, "send_reply", AsyncMock())
+    cfg = {
+        **CONFIG,
+        "instagram_enabled": True,
+        "ig_app_secret": KEY,
+        "ig_token": "fake",
+        "ig_verify_token": "test",
+        "ig_account_id": "123456789",
+        "transcribe_enabled": True,
+        "openai_api_key": "test-not-real",
+    }
+    saved = await client.put(BASE + "/settings", headers=auth_headers, json=cfg)
+    assert saved.status_code == 200
+    url = "https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=555&signature=fake"
+    ig = {
+        "sender": {"id": "999111"},
+        "recipient": {"id": "123456789"},
+        "timestamp": int(time.time() * 1000),
+        "message": {"mid": "ig-audio", "attachments": [{"type": "audio", "payload": {"url": url}}]},
+    }
+    raw = json.dumps(
+        {"object": "instagram", "entry": [{"id": "123456789", "messaging": [ig]}]}
+    ).encode()
+    headers = {"X-Hub-Signature-256": "sha256=" + hmac.digest(KEY.encode(), raw, "sha256").hex()}
+    route = f"{BASE}/hooks/{test_clinic.id}/instagram"
+    assert (await client.post(route, content=raw, headers=headers)).status_code == 200
+    recognize.assert_awaited_once()
+    cases = (await client.get(BASE + "/handoffs", headers=auth_headers)).json()["data"]
+    assert len(cases) == 1 and url not in str(cases)
+    assert cases[0]["reason"] == ("transcription_failed" if failed else "medical")
+    assert cases[0]["text"] == ("" if failed else "У меня болит зуб.")

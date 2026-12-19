@@ -40,6 +40,7 @@ class Options(BaseModel):
     voice_enabled: bool = False
     booking_enabled: bool = False
     llm_enabled: bool = False
+    transcribe_enabled: bool = False
     greeting: str = Field(default="", max_length=450)
     clinic_info: str = Field(default="", max_length=6000)
     professional_id: UUID | None = None
@@ -83,7 +84,11 @@ async def read(db: AsyncSession, clinic_id: UUID) -> dict:
     row = await db.get(ReceptionSettings, clinic_id)
     if row is None:
         return Options().model_dump(mode="json")
-    return {**unpack(row.config), "revision": str(row.revision)}
+    return {
+        **Options().model_dump(mode="json"),
+        **unpack(row.config),
+        "revision": str(row.revision),
+    }
 
 
 async def choices(db: AsyncSession, clinic_id: UUID) -> dict:
@@ -121,6 +126,8 @@ def public(config: dict, clinic_id: UUID, available: dict) -> dict:
 def validate(data: dict, available: dict) -> None:
     if data["llm_enabled"] and not (data["openai_api_key"] and data["openai_model"]):
         raise HTTPException(422, "ai_not_configured")
+    if data["transcribe_enabled"] and not data["openai_api_key"]:
+        raise HTTPException(422, "transcription_not_configured")
     if not data["enabled"]:
         return
     if data["booking_enabled"]:

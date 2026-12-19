@@ -266,9 +266,33 @@ function discard() {
                 <p class="reception-help">
                   {{ t('aiReception.aiHelp') }}
                 </p>
-                <template v-if="form.llm_enabled || settings.configured.openai_api_key">
+                <div class="flex items-center gap-3 mt-5">
+                  <UIcon
+                    name="i-lucide-audio-lines"
+                    class="size-5 text-primary shrink-0"
+                  />
+                  <h2 class="text-h3 flex-1">
+                    {{ t('aiReception.transcription') }}
+                  </h2>
+                  <USwitch
+                    v-model="form.transcribe_enabled"
+                    :aria-label="t('aiReception.transcription')"
+                    aria-describedby="transcription-help"
+                    data-testid="enable-transcription"
+                  />
+                </div>
+                <p
+                  id="transcription-help"
+                  class="reception-help"
+                >
+                  {{ t('aiReception.transcriptionHelp') }}
+                </p>
+                <template v-if="form.llm_enabled || form.transcribe_enabled || settings.configured.openai_api_key || secrets.openai_api_key !== undefined">
                   <div class="reception-grid mt-4">
-                    <label class="reception-field">
+                    <label
+                      v-if="form.llm_enabled"
+                      class="reception-field"
+                    >
                       {{ t('aiReception.model') }}
                       <input
                         v-model.trim="form.openai_model"
@@ -281,7 +305,10 @@ function discard() {
                       :configured="settings.configured.openai_api_key"
                     />
                   </div>
-                  <p class="reception-note mt-4">
+                  <p
+                    v-if="form.llm_enabled || form.transcribe_enabled"
+                    class="reception-note mt-4"
+                  >
                     {{ t('aiReception.consent') }}
                   </p>
                 </template>

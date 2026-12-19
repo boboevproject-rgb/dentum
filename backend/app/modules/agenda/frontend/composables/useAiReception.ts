@@ -26,6 +26,7 @@ function emptyForm() {
     voice_enabled: false,
     booking_enabled: false,
     llm_enabled: false,
+    transcribe_enabled: false,
     greeting: '',
     clinic_info: '',
     professional_id: null as string | null,
@@ -123,6 +124,9 @@ export function useAiReception() {
     if (!s) return null
     if (draft.llm_enabled && (!hasSecret('openai_api_key') || !draft.openai_model.trim())) {
       return { section: 'assistant', message: 'aiRequired' }
+    }
+    if (draft.transcribe_enabled && !hasSecret('openai_api_key')) {
+      return { section: 'assistant', message: 'transcriptionKeyRequired' }
     }
     if (!/^[a-zA-Z0-9_.:-]{0,90}$/.test(draft.openai_model)) {
       return { section: 'assistant', message: 'modelInvalid' }

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import hmac
+import json
 import re
 import time
 from collections.abc import Iterator
@@ -32,6 +34,8 @@ class Incoming:
     text: str = field(repr=False)
     unsupported: bool = False
     timestamp: int = 0
+    audio_ref: str = field(default="", repr=False)
+    audio_mime: str = field(default="", repr=False)
 
 
 class ChannelError(RuntimeError):
@@ -90,9 +94,158 @@ def _instagram(entry: dict, account: str) -> Iterator[tuple[dict, str, str, str]
         msg = event.get("message")
         if not isinstance(msg, dict) or msg.get("is_echo") or msg.get("is_deleted"):
             continue
-        # Don't process media captions as booking instructions, or fetch files.
+        # Do not treat media captions as booking instructions.
         media = msg.get("attachments") or msg.get("is_unsupported")
         yield event, sender, _get(msg, "mid"), "" if media else _get(msg, "text")
+
+
+_MAX_AUDIO = 8 * 1024 * 1024
+_WA_MEDIA = re.compile(r"https://lookaside\.fbsbx\.com/whatsapp_business/attachments/?\?[^#\\]+")
+_IG_MEDIA = re.compile(
+    r"https://(?:lookaside\.fbsbx\.com/ig_messaging_cdn/?\?"
+    r"|(?:[a-z0-9-]{1,63}\.)+(?:cdninstagram\.com|fbcdn\.net)/)[^#\\]+"
+)
+_AUDIO_TYPES = {
+    "audio/ogg": "audio/ogg",
+    "application/ogg": "audio/ogg",
+    "audio/opus": "audio/ogg",
+    "audio/mp4": "audio/mp4",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "audio/aac": "audio/mp4",
+    "audio/wav": "audio/wav",
+    "audio/x-wav": "audio/wav",
+    "audio/mpeg": "audio/mpeg",
+    "audio/mp3": "audio/mpeg",
+    "audio/webm": "audio/webm",
+}
+
+
+def detect_audio_mime(data: bytes) -> str:
+    """Check supported container signatures independently of extension or MIME headers."""
+    if data.startswith(b"OggS"):
+        return "audio/ogg"
+    if data[4:8] == b"ftyp":
+        return "audio/mp4"
+    if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data.startswith(b"ID3") or (len(data) > 1 and data[0] == 255 and data[1] & 0xE6 == 0xE2):
+        return "audio/mpeg"
+    if data.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in data[:128]:
+        return "audio/webm"
+    return ""
+
+
+def _media_url(channel: str, url: str) -> bool:
+    # Restrict the raw authority and path before handing the URL to any HTTP parser.
+    allowed = _WA_MEDIA if channel == "whatsapp" else _IG_MEDIA
+    return bool(re.fullmatch(r"[!-~]{1,8192}", url) and allowed.fullmatch(url))
+
+
+def _audio_ref(channel: str, msg: dict) -> tuple[str, str]:
+    if channel == "whatsapp" and msg.get("type") == "audio":
+        obj = msg.get("audio")
+        media_id = _get(obj, "id")
+        mime = _get(obj, "mime_type").split(";")[0].strip().lower()
+        if _META_ID.fullmatch(media_id) and re.fullmatch(r"[!-~]{0,64}", mime):
+            return media_id, mime
+    if channel == "instagram":
+        obj = msg.get("message")
+        if not isinstance(obj, dict) or obj.get("is_unsupported"):
+            return "", ""
+        attachments = obj.get("attachments")
+        if isinstance(attachments, list) and len(attachments) == 1:
+            audio = attachments[0]
+            if isinstance(audio, dict) and audio.get("type") == "audio":
+                url = _get(audio.get("payload"), "url")
+                if _media_url(channel, url):
+                    return url, ""
+    return "", ""
+
+
+async def _download(
+    transport: httpx.AsyncHTTPTransport, url: str, token: str, limit: int
+) -> tuple[bytes, str]:
+    # Use the transport directly: no redirects, cookie jar, environment proxies
+    # or HTTP client INFO logs containing the private signed media URL.
+    headers = {"Accept-Encoding": "identity"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    response = await transport.handle_async_request(httpx.Request("GET", url, headers=headers))
+    try:
+        if (
+            response.status_code != 200
+            or response.headers.get("content-encoding", "identity") != "identity"
+        ):
+            raise ChannelError("audio_unavailable")
+        if int(response.headers.get("content-length", "0")) > limit:
+            raise ChannelError("audio_too_large")
+        data = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(data) + len(chunk) > limit:
+                raise ChannelError("audio_too_large")
+            data.extend(chunk)
+        if not data:
+            raise ChannelError("audio_empty")
+        return bytes(data), response.headers.get("content-type", "")
+    finally:
+        await response.aclose()
+
+
+async def fetch_audio(
+    config: dict, channel: str, audio_ref: str, audio_mime: str = ""
+) -> tuple[bytes, str]:
+    """Resolve a signed event's reference, then fetch its voice note in memory."""
+    if channel not in _PREFIX or not config.get(f"{channel}_enabled"):
+        raise ChannelError("channel_disabled")
+    try:
+        async with asyncio.timeout(12), httpx.AsyncHTTPTransport(trust_env=False) as transport:
+            token, url, metadata = "", audio_ref, {}
+            if channel == "whatsapp":
+                version = _get(config, "meta_version")
+                phone_id = _get(config, "wa_phone_id")
+                token = _get(config, "wa_token")
+                if not (
+                    _META_ID.fullmatch(audio_ref)
+                    and _META_ID.fullmatch(phone_id)
+                    and re.fullmatch(r"v[0-9]{1,3}\.0", version)
+                    and re.fullmatch(r"[!-~]+", token)
+                ):
+                    raise ChannelError("invalid_media")
+                endpoint = (
+                    f"https://graph.facebook.com/{version}/{audio_ref}?phone_number_id={phone_id}"
+                )
+                raw, _ = await _download(transport, endpoint, token, 32768)
+                metadata = json.loads(raw)
+                if not isinstance(metadata, dict) or _get(metadata, "id") != audio_ref:
+                    raise ChannelError("invalid_media")
+                if int(metadata.get("file_size", 0)) > _MAX_AUDIO:
+                    raise ChannelError("audio_too_large")
+                url = _get(metadata, "url")
+            if not _media_url(channel, url):
+                raise ChannelError("invalid_media")
+            data, content_type = await _download(transport, url, token, _MAX_AUDIO)
+            mime = detect_audio_mime(data)
+            if not mime:
+                raise ChannelError("unsupported_audio")
+            for hint in (audio_mime, _get(metadata, "mime_type"), content_type):
+                media_type = hint.split(";")[0].strip().lower()
+                if (
+                    media_type not in ("", "application/octet-stream")
+                    and _AUDIO_TYPES.get(media_type) != mime
+                ):
+                    raise ChannelError("unsupported_audio")
+            digest = _get(metadata, "sha256")
+            if digest:
+                checksum = hashlib.sha256(data)
+                if digest not in (
+                    checksum.hexdigest(),
+                    base64.b64encode(checksum.digest()).decode(),
+                ):
+                    raise ChannelError("invalid_media")
+            return data, mime
+    except (httpx.HTTPError, TimeoutError, ValueError, TypeError, RecursionError, OverflowError):
+        raise ChannelError("audio_unavailable") from None
 
 
 def _fresh(timestamp: int) -> bool:
@@ -128,7 +281,17 @@ def parse_meta(config: dict, channel: str, payload: dict) -> list[Incoming]:
             text = text.strip()
             if len(text) > 2000 or re.search(r"[\x00\ud800-\udfff]", text):
                 text = ""
-            events[event_id] = Incoming(channel, event_id, sender, text, not text, timestamp)
+            audio_ref, audio_mime = _audio_ref(channel, msg)
+            events[event_id] = Incoming(
+                channel,
+                event_id,
+                sender,
+                text,
+                not (text or audio_ref),
+                timestamp,
+                audio_ref,
+                audio_mime,
+            )
     return sorted(events.values(), key=lambda event: event.timestamp)
 
 

@@ -24,6 +24,8 @@ El administrador de la clínica puede abrir **Ajustes → Integraciones → Rece
 3. Introduce las credenciales en la sección de canales y guarda los cambios. Copia la URL de cada canal en los ajustes de la cuenta correspondiente de WhatsApp Business, Instagram o Twilio Voice. Mantén las claves en privado.
 4. Prueba una conversación en la vista previa. La simulación no envía mensajes ni reserva citas. Verifica cada canal por separado con una cuenta de prueba antes de atender a pacientes.
 
+La transcripción de mensajes de voz en ruso se activa por separado con la misma clave de OpenAI. Al activarla se envía el audio a OpenAI. Informa primero a los pacientes. En el chat se exige la confirmación final por escrito. En una llamada se admite la voz o la tecla 1. Comprueba el desvío y la identificación de llamadas con tu operador móvil o de telefonía fija.
+
 ## Solicitudes para el personal
 
 Revisa las peticiones de atención personal, consultas médicas, archivos no admitidos y errores de envío. Contacta con el paciente por el canal original y marca la solicitud como resuelta. Durante una llamada, la tecla **0** permite pedir asistencia. Configura un número de transferencia distinto para pasar la llamada al personal. Si el servicio falla, desactiva las respuestas automáticas y restablece el desvío telefónico habitual.

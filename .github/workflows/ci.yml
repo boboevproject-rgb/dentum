@@ -50,6 +50,13 @@ jobs:
         run: uv lock --check
 
   backend-test:
+    # Only production needs the shorter turnaround. The six runners
+    # execute the same collection against independent PostgreSQL services.
+    name: ${{ github.ref_name == 'production' && format('backend-test ({0})', matrix.part) || 'backend-test' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(github.ref_name == 'production' && '[1,2,3,4,5,6]' || '[1]') }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -87,10 +94,19 @@ jobs:
 
       - name: Run tests (default set)
         working-directory: backend
+        env:
+          CI_PARTITION_INDEX: ${{ strategy.job-index }}
+          CI_PARTITION_COUNT: ${{ strategy.job-total }}
+          PYTHONHASHSEED: "0"
         run: |
-          python -m pytest -v --tb=short
+          if [ "$CI_PARTITION_COUNT" -gt 1 ]; then
+            python -m pytest -p scripts.ci_partition -v --tb=short
+          else
+            python -m pytest -v --tb=short
+          fi
 
       - name: Alembic round-trip (base → head → base → head)
+        if: matrix.part == 1
         working-directory: backend
         run: |
           python -m pytest -v -m alembic_roundtrip --tb=short
