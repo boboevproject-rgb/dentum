@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.core.auth.models import ClinicMembership
 from app.modules.agenda.models import Appointment
-from app.modules.agenda.reception import channels, inbox
+from app.modules.agenda.reception import channels, engine, inbox
 from app.modules.agenda.reception.models import ReceptionEvent, ReceptionSettings, ReceptionThread
 from app.modules.patients.models import Patient
 
@@ -83,11 +83,11 @@ async def test_setup_preview_and_privacy(client, auth_headers, test_clinic, db_s
             assert res.status_code == 403, (role, method, path)
 
 
-def meta_request(mid, text):
+def meta_request(mid, text, *, timestamp=None):
     item = {
         "from": INBOUND[1:],
         "id": mid,
-        "timestamp": str(int(time.time())),
+        "timestamp": str(int(time.time() if timestamp is None else timestamp)),
         "type": "text",
         "text": {"body": text},
     }
@@ -126,6 +126,12 @@ async def test_inbox_dedupe_suppression_and_handoff(
         assert (await client.post(route, **msg)).status_code == 200
     reply.assert_awaited_once()
     assert reply.await_args.args[2] == INBOUND
+    await client.post(route, **meta_request("urgent", "Сильное кровотечение"))
+    await client.post(route, **meta_request("detail", "Жду звонка"))
+    tasks = (await client.get(BASE + "/handoffs", headers=auth_headers)).json()["data"]
+    assert len(tasks) == 1 and tasks[0]["reason"] == "urgent"
+    assert tasks[0]["text"] == "оператор\nСильное кровотечение\nЖду звонка"
+    assert "Жду звонка" not in (await db_session.scalar(select(ReceptionThread))).payload
     await client.post(route, **meta_request("second", "стоп"))
     assert reply.await_count == 1
     tasks = (await client.get(BASE + "/handoffs", headers=auth_headers)).json()["data"]
@@ -142,7 +148,33 @@ async def test_inbox_dedupe_suppression_and_handoff(
     assert reply.await_count == 2
     await inbox.maintain()
     assert reply.await_count == 2
-    assert await db_session.scalar(select(func.count()).select_from(ReceptionEvent)) == 5
+    assert await db_session.scalar(select(func.count()).select_from(ReceptionEvent)) == 7
+
+
+async def test_meta_confirmation_must_follow_sent_summary(
+    client, auth_headers, test_clinic, db_session, monkeypatch
+):
+    reply = AsyncMock()
+    reserve = AsyncMock(return_value=str(uuid4()))
+    slot = {"start": "2031-01-01T09:00:00+00:00", "zone": "UTC"}
+    monkeypatch.setattr(channels, "send_reply", reply)
+    monkeypatch.setattr(engine, "offers", AsyncMock(return_value=[slot]))
+    monkeypatch.setattr(engine, "reserve", reserve)
+    route = f"{BASE}/hooks/{test_clinic.id}/whatsapp"
+    await client.put(BASE + "/settings", headers=auth_headers, json=CONFIG)
+    for mid, text in enumerate(("Записаться", "1", "Анна Иванова")):
+        assert (await client.post(route, **meta_request(str(mid), text))).status_code == 200
+    assert "Анна Иванова" in reply.await_args.args[3]
+    # Separate message ID, sent before the patient could see the summary.
+    stale = meta_request("late", "1", timestamp=time.time() - 10)
+    assert (await client.post(route, **stale)).status_code == 200
+    reserve.assert_not_awaited()
+    assert "Подтвердите запись" in reply.await_args.args[3]
+    fresh = meta_request("new", "Подтверждаю", timestamp=time.time() + 2)
+    for _ in range(2):
+        assert (await client.post(route, **fresh)).status_code == 200
+    reserve.assert_awaited_once()
+    assert "Вы записаны" in reply.await_args.args[3]
 
 
 async def test_voice_signature_replay_and_transfer(

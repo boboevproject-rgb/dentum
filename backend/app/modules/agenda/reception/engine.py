@@ -62,8 +62,9 @@ _MEDICAL = re.compile(
 )
 _OPERATOR = re.compile(
     r"\b(оператор|регистрат|администратор|человек|перезвон|соединит|перенес|перенос|"
-    r"отмени\w* (запись|прием)|я (уже )?записан|мою запись|когда (мой|у меня) прием|"
-    r"human|staff|operator|receptionist|call me|reschedule|cancel my|my appointment)"
+    r"отмен\w* (?:мо\w* )?(?:запис|прием|визит)|я (уже )?записан|мою запись|когда (мой|у меня) прием|"
+    r"human|staff|operator|receptionist|call me|reschedule|cancel my|my appointment|"
+    r"cancel (?:(?:a|the|an) )?(?:appointment|visit|booking))"
 )
 _BOOK = re.compile(
     r"\b(записат|запишите|запиши|записаться|заброниру|запись на|book\b|make an appointment)"
@@ -73,6 +74,17 @@ _GREET = re.compile(
 )
 _NAME = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 _PHONE = re.compile(r"\+[1-9][0-9]{6,14}")
+
+
+def is_confirmation(text: str) -> bool:
+    return "?" not in text and " ".join(text.split()).casefold().strip(" .!,?") in _YES
+
+
+def clinical_reason(text: str) -> str:
+    msg = " ".join(text.split()).casefold().replace("ё", "е")
+    if _URGENT.search(msg):
+        return "urgent"
+    return "medical" if _MEDICAL.search(msg) else ""
 
 
 def is_opt_out(text: str) -> bool:
@@ -295,10 +307,8 @@ async def respond(
                 status="closed",
                 reason="opt_out",
             )
-        if _URGENT.search(msg):
-            return handoff("urgent")
-        if _MEDICAL.search(msg):
-            return handoff("medical")
+        if reason := clinical_reason(msg):
+            return handoff(reason)
         if msg in {"0", "ноль", "нуль", "zero"} or _OPERATOR.search(msg):
             return handoff("operator")
         step = state.get("step")
@@ -401,7 +411,7 @@ async def respond(
             return confirm({**data, "phone": phone})
 
         if step == "confirm":
-            if msg not in _YES or "?" in text:
+            if not is_confirmation(text):
                 return retry(
                     say(
                         "Подтвердите запись словом «Подтверждаю» или нажмите 1. Для отказа — «Нет».",

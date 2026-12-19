@@ -85,6 +85,25 @@ def handoff(reason: str) -> dict:
     return {"text": STAFF, "state": {}, "status": "handoff", "reason": reason}
 
 
+def _follow_up(thread: ReceptionThread, text: str) -> None:
+    """Keep new patient details visible while a staff member owns the conversation."""
+    if engine.is_opt_out(text):
+        # Closing the ticket must not restart automatic replies.
+        thread.reason = "opt_out"
+        return
+    if not text or thread.reason == "opt_out":
+        return
+    details = unpack(thread.payload)
+    history = (details.get("text", "") + "\n" + text).strip()
+    if len(history) > 4000:
+        history = history[:1000] + "\n…\n" + history[-2997:]
+    details["text"] = history
+    thread.payload = pack(details)
+    thread.updated_at = datetime.now(UTC)
+    if thread.reason != "urgent" and (reason := engine.clinical_reason(text)):
+        thread.reason = reason
+
+
 async def answer_for(
     db: AsyncSession,
     thread: ReceptionThread,
@@ -158,10 +177,8 @@ async def _next(db: AsyncSession, thread_id: UUID) -> tuple[UUID, dict, str, str
         remember(thread, cfg, handoff("delivery_failed"), sender, text)
         event.status, event.payload = "expired", ""
         return None
-    if thread.status == "handoff" and engine.is_opt_out(text):
-        # Keep the human ticket open, but resolving it must never opt the
-        # person back into automatic replies.
-        thread.reason = "opt_out"
+    if thread.status == "handoff":
+        _follow_up(thread, text)
     if thread.status == "handoff" or (
         thread.reason == "opt_out" and text.strip().lower() not in RESUME
     ):
@@ -172,6 +189,14 @@ async def _next(db: AsyncSession, thread_id: UUID) -> tuple[UUID, dict, str, str
     if data["unsupported"]:
         answer = handoff("unsupported")
     else:
+        # A delayed slot number or a batch of messages arriving before the
+        # summary was sent is not a response to the confirmation prompt.
+        # Pass an empty answer to repeat the question without booking.
+        previous = unpack(thread.payload)
+        if previous.get("state", {}).get("step") == "confirm" and engine.is_confirmation(text):
+            sent_at = previous.get("prompt_sent_at")
+            if not sent_at or min(data["timestamp"], event.created_at.timestamp()) <= sent_at:
+                text = ""
         answer = await answer_for(db, thread, cfg, sender, text)
     remember(thread, cfg, answer, sender, text)
     event.status = "sending"
@@ -196,6 +221,11 @@ async def _process(thread_id: UUID) -> None:
                 raise channels.ChannelError("configuration_changed")
             await channels.send_reply(cfg, event.channel, sender, reply, timestamp=ts)
             event.status = "done"
+            if thread and thread.status == "active":
+                snapshot = unpack(thread.payload)
+                if snapshot.get("state", {}).get("step") == "confirm":
+                    snapshot["prompt_sent_at"] = datetime.now(UTC).timestamp()
+                    thread.payload = pack(snapshot)
         except Exception as exc:
             logger.warning("Reception delivery needs staff (%s)", type(exc).__name__)
             event.status = "failed"
