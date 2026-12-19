@@ -8,32 +8,56 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: dentum-production-deploy
-  cancel-in-progress: false
-
 jobs:
   checks:
     name: Run full CI before deployment
+    if: github.ref == 'refs/heads/production'
+    # A new push can replace outdated tests. Manual reruns cannot cancel them.
+    concurrency:
+      group: dentum-production-checks
+      cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
     uses: ./.github/workflows/ci.yml
 
   deploy:
     name: Deploy to dentum.online
     needs: checks
     if: github.ref == 'refs/heads/production'
+    # Never interrupt an active backup, activation, health check or rollback.
+    concurrency:
+      group: dentum-production-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    env:
-      DENTUM_SSH_HOST: ${{ vars.DENTUM_SSH_HOST }}
-      DENTUM_SSH_USER: ${{ vars.DENTUM_SSH_USER }}
-      DENTUM_SSH_PORT: ${{ vars.DENTUM_SSH_PORT }}
-      DENTUM_SSH_PRIVATE_KEY: ${{ secrets.DENTUM_SSH_PRIVATE_KEY }}
-      DENTUM_SSH_KNOWN_HOSTS: ${{ secrets.DENTUM_SSH_KNOWN_HOSTS }}
     steps:
       - name: Check out the production commit
         uses: actions/checkout@v5
 
+      - name: Verify the tested commit is still the production tip
+        id: tip
+        shell: bash
+        run: |
+          set -euo pipefail
+          current_sha="$(git ls-remote --exit-code origin refs/heads/production | cut -f1)"
+          if [[ ! "$current_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not verify the production branch"
+            exit 1
+          fi
+          if [[ "$GITHUB_SHA" != "$current_sha" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping superseded commit $GITHUB_SHA"
+            printf 'Skipped `%s`. The current production commit is `%s`.\n' "$GITHUB_SHA" "$current_sha" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
       - name: Configure pinned SSH access
+        if: steps.tip.outputs.publish == 'true'
+        env:
+          DENTUM_SSH_HOST: ${{ vars.DENTUM_SSH_HOST }}
+          DENTUM_SSH_USER: ${{ vars.DENTUM_SSH_USER }}
+          DENTUM_SSH_PORT: ${{ vars.DENTUM_SSH_PORT }}
+          DENTUM_SSH_PRIVATE_KEY: ${{ secrets.DENTUM_SSH_PRIVATE_KEY }}
+          DENTUM_SSH_KNOWN_HOSTS: ${{ secrets.DENTUM_SSH_KNOWN_HOSTS }}
         shell: bash
         run: |
           set -euo pipefail
@@ -66,6 +90,7 @@ jobs:
           ssh dentum-production 'printf "SSH connection ready\\n"'
 
       - name: Package exact commit
+        if: steps.tip.outputs.publish == 'true'
         id: package
         shell: bash
         run: |
@@ -77,6 +102,7 @@ jobs:
           echo "archive_sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload release source
+        if: steps.tip.outputs.publish == 'true'
         shell: bash
         env:
           ARCHIVE: ${{ steps.package.outputs.archive }}
@@ -86,6 +112,7 @@ jobs:
           scp -F "$HOME/.ssh/config" "$ARCHIVE" "dentum-production:/tmp/dentum-${RELEASE_SHA}.tar.gz"
 
       - name: Back up, build, activate, and verify
+        if: steps.tip.outputs.publish == 'true'
         shell: bash
         env:
           RELEASE_SHA: ${{ steps.package.outputs.release_sha }}
@@ -230,7 +257,7 @@ jobs:
           REMOTE
 
       - name: Write deployment summary
-        if: success()
+        if: success() && steps.tip.outputs.publish == 'true'
         shell: bash
         env:
           RELEASE_SHA: ${{ steps.package.outputs.release_sha }}
@@ -238,8 +265,8 @@ jobs:
           {
             echo "## Production deployment complete"
             echo
-            echo "- Release: `$RELEASE_SHA`"
-            echo "- Branch: `production`"
+            printf -- '- Release: `%s`\n' "$RELEASE_SHA"
+            echo '- Branch: `production`'
             echo "- Server: https://dentum.online"
             echo "- Verified: backend/frontend/docs health, API readiness, site, and docs routes"
           } >> "$GITHUB_STEP_SUMMARY"
