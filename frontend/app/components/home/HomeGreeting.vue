@@ -4,18 +4,22 @@ import { PERMISSIONS } from '~/config/permissions'
 const { t, locale } = useI18n()
 const { user, role } = useAuth()
 const { currentClinic } = useClinicState()
-const clock = computed(() => clinicNow(currentClinic.value?.timezone))
+const timezone = computed(() => currentClinic.value?.timezone)
 const { can } = usePermissions()
 
-const now = ref(clock.value)
+// The server and workstation can be on different calendar days. Only show
+// a date once we know which clinic's clock the dashboard is using.
+const now = ref<Date | null>(null)
 
 function refreshNow() {
-  now.value = clinicNow(currentClinic.value?.timezone)
+  now.value = timezone.value ? clinicNow(timezone.value) : null
 }
 
 let intervalId: ReturnType<typeof setInterval> | null = null
 
-watch(clock, refreshNow)
+watch(timezone, () => {
+  if (intervalId !== null) refreshNow()
+})
 
 onMounted(() => {
   refreshNow()
@@ -27,6 +31,7 @@ onBeforeUnmount(() => {
 })
 
 const greetingKey = computed(() => {
+  if (!now.value) return 'dashboard.welcome'
   const h = now.value.getHours()
   if (h < 6 || h >= 21) return 'dashboard.greetings.evening'
   if (h < 13) return 'dashboard.greetings.morning'
@@ -44,7 +49,7 @@ const title = computed(() => {
 })
 
 const formattedDate = computed(() =>
-  now.value.toLocaleDateString(locale.value, {
+  now.value?.toLocaleDateString(locale.value, {
     weekday: 'long',
     day: 'numeric',
     month: 'long',

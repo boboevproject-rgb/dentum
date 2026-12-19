@@ -48,7 +48,9 @@ const dateKey = computed(() => formatLocalDate(currentDate.value))
 const monday = computed(() => weekStart(currentDate.value))
 const weekly = computed(() => viewMode.value === 'week')
 const highlightedAppointmentId = ref<string | null>(null)
+const mounted = ref(false)
 const ready = ref(false)
+const clinicUnavailable = computed(() => mounted.value && !timezone.value && !clinic.isLoading.value)
 const moving = ref(false)
 
 const selectedCabinets = ref<string[]>([])
@@ -159,7 +161,13 @@ watch(isModalOpen, (open) => {
   }
 })
 
+function retryAgenda() {
+  if (!timezone.value) void clinic.fetchClinic()
+  else void reloadActiveView()
+}
+
 async function reloadActiveView(background = false) {
+  if (!ready.value || !timezone.value) return []
   const first = weekly.value ? monday.value : currentDate.value
   return fetchAppointments(first, weekly.value ? addDays(first, 6) : first, background)
 }
@@ -182,6 +190,9 @@ function shiftDate(direction: number) {
 }
 
 async function applyLocation() {
+  // On hard reload, the clinic arrives after the server-rendered page.
+  // Do not request or offer to book a guessed day in the browser's zone.
+  if (!mounted.value || !timezone.value) return
   const query = route.query
   const nextView = views.value.find(option => option.value === query.view)?.value || 'list'
   const day = agendaDay(query.date) ?? clinicNow(timezone.value)
@@ -218,7 +229,8 @@ watch(() => route.fullPath, () => {
   if (route.path === '/appointments') void applyLocation()
 })
 watch(timezone, () => {
-  if (ready.value && !agendaDay(route.query.date)) void applyLocation()
+  if (!timezone.value) ready.value = false
+  else if (!ready.value || !agendaDay(route.query.date)) void applyLocation()
 })
 watch(isMobile, (mobile) => {
   if (!ready.value) return
@@ -291,6 +303,7 @@ function syncVisibleDay() {
 
 let poll: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
+  mounted.value = true
   void fetchProfessionals()
   void applyLocation()
   document.addEventListener('visibilitychange', syncVisibleDay)
@@ -317,12 +330,13 @@ onBeforeUnmount(() => {
           :title="t('appointments.schedule.refresh')"
           :loading="isLoading"
           class="min-h-10 min-w-10 justify-center"
-          @click="reloadActiveView()"
+          @click="retryAgenda"
         />
         <UButton
           v-if="canWrite"
           icon="i-lucide-plus"
           class="min-h-10"
+          :disabled="!ready"
           @click="openCreateModal()"
         >
           {{ t('appointments.create') }}
@@ -330,7 +344,14 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <USkeleton
+      v-if="!ready"
+      class="h-10 w-full max-w-lg rounded-lg"
+    />
+    <div
+      v-else
+      class="flex flex-wrap items-center justify-between gap-3"
+    >
       <div
         v-if="!showSlots"
         class="flex max-w-full flex-wrap items-center gap-1.5"
@@ -441,12 +462,12 @@ onBeforeUnmount(() => {
         />
       </div>
       <UAlert
-        v-if="loadError && !isLoading"
+        v-if="clinicUnavailable || (loadError && !isLoading)"
         icon="i-lucide-triangle-alert"
         color="error"
         variant="subtle"
         :title="t('appointments.loadError')"
-        :actions="[{ label: t('common.retry'), color: 'error', variant: 'soft', onClick: () => void reloadActiveView() }]"
+        :actions="[{ label: t('common.retry'), color: 'error', variant: 'soft', onClick: retryAgenda }]"
       />
       <div
         v-else-if="!ready || isLoading"

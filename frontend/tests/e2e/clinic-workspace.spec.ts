@@ -77,3 +77,35 @@ test('a failed clinic lookup can be retried without reloading or assuming a time
   await expect(list).toHaveAttribute('aria-busy', 'false')
   await expect(retry).toHaveCount(0)
 })
+
+test('direct loads show the clinic day across midnight without requesting the browser day', async ({ page, baseURL }) => {
+  const api = process.env.E2E_API_BASE || 'http://localhost:8000'
+  const mismatches: string[] = []
+  page.on('console', (message) => {
+    if (/hydration.*mismatch/i.test(message.text())) mismatches.push(message.text())
+  })
+  await page.context().addCookies([{ name: 'dentalpin_locale', value: 'en', url: baseURL! }])
+  const auth = await page.request.post(`${api}/api/v1/auth/login`, {
+    form: { username: ROLES.dentist, password: 'demo1234' }
+  })
+  expect(auth.ok()).toBe(true)
+  await page.clock.setFixedTime(new Date('2026-01-02T22:30:00Z'))
+  await page.route('**/api/v1/auth/clinics', async (route) => {
+    const response = await route.fetch()
+    const clinics = await response.json()
+    clinics.data[0].timezone = 'Asia/Dushanbe'
+    await route.fulfill({ response, json: clinics })
+  })
+  await page.goto('/')
+  await expect(page.locator('main h1 + p').first()).toContainText('Saturday')
+  const dates: string[] = []
+  page.on('request', (r) => {
+    const url = new URL(r.url())
+    const day = url.searchParams.get('start_date')
+    if (url.pathname === '/api/v1/agenda/appointments' && day) dates.push(day.slice(0, 10))
+  })
+  await page.goto('/appointments')
+  await expect.poll(() => dates.length).toBeGreaterThan(0)
+  expect([...new Set(dates)]).toEqual(['2026-01-03'])
+  expect(mismatches).toEqual([])
+})
