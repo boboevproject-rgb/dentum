@@ -97,6 +97,7 @@ services:
       # Nuxt overrides runtimeConfig.public.apiBaseUrl from this at boot,
       # so one image serves every deployment — nothing is baked in.
       NUXT_PUBLIC_API_BASE_URL: ${PUBLIC_URL:-http://localhost}
+      NUXT_PUBLIC_SITE_URL: ${PUBLIC_URL:-https://dentum.online}
       API_BASE_URL_SERVER: http://backend:8000
       NUXT_PUBLIC_DOCS_URL: ${DOCS_URL:-https://dentum.online/docs}
       # Content-Security-Policy rollout (#355): report | enforce | off.

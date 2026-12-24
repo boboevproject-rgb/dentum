@@ -4,6 +4,47 @@ test.beforeEach(async ({ context, baseURL }) => {
   await context.addCookies([{ name: 'dentalpin_locale', value: 'ru', url: baseURL! }])
 })
 
+test('each public URL serves localized content and search metadata without client scripts', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false })
+  const page = await context.newPage()
+  try {
+    const sitemap = await context.request.get('/sitemap.xml')
+    const robots = await context.request.get('/robots.txt')
+    expect(sitemap.headers()['content-type']).toContain('application/xml')
+    const xml = await sitemap.text()
+    expect(xml.match(/<loc>/g)).toHaveLength(2)
+    for (const [lang, heading, other] of [
+      ['ru', 'Программа для стоматологии', 'en'],
+      ['en', 'Software for dental clinics', 'ru']
+    ] as const) {
+      await context.addCookies([{ name: 'dentalpin_locale', value: other, url: baseURL! }])
+      const response = await page.goto('/' + lang + '?utm_source=test')
+      expect(response?.status()).toBe(200)
+      await expect(page.locator('html')).toHaveAttribute('lang', lang)
+      await expect(page.locator('h1')).toHaveText(heading)
+      await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /^index,/)
+      const canonical = await page.locator('link[rel="canonical"]').getAttribute('href')
+      const origin = new URL(canonical!).origin
+      expect(canonical).toBe(origin + '/' + lang)
+      expect(xml).toContain('<loc>' + canonical + '</loc>')
+      expect(await robots.text()).toContain('Sitemap: ' + origin + '/sitemap.xml')
+      await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', canonical!)
+      for (const code of ['ru', 'en', 'x-default']) {
+        await expect(page.locator(`link[hreflang="${code}"]`)).toHaveAttribute('href', origin + '/' + (code === 'x-default' ? '' : code))
+      }
+      const data = JSON.parse(await page.locator('script[type="application/ld+json"]').innerText())
+      const graph = data['@graph'] as { '@type': string, 'mainEntity': { name: string, acceptedAnswer: { text: string } }[] }[]
+      expect(graph.find(entry => entry['@type'] === 'WebApplication')).toMatchObject({ url: canonical, inLanguage: lang })
+      const faq = graph.find(entry => entry['@type'] === 'FAQPage')!.mainEntity
+      expect(faq.length).toBeGreaterThanOrEqual(5)
+      await expect(page.locator('#questions summary')).toHaveText(faq.map(item => item.name))
+      await expect(page.locator('#questions details p')).toHaveText(faq.map(item => item.acceptedAnswer.text))
+    }
+  } finally {
+    await context.close()
+  }
+})
+
 test('public visit example advances through each role without writing to a clinic', async ({ page }) => {
   const mutations: string[] = []
   await page.route('**/api/v1/**', async (route) => {
@@ -12,7 +53,7 @@ test('public visit example advances through each role without writing to a clini
     return route.abort()
   })
   await page.goto('/', { waitUntil: 'networkidle' })
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Вся клиника')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Программа для стоматологии')
   await page.getByRole('link', { name: 'Как это работает' }).click()
   const preview = page.locator('#preview')
   for (const [role, status, action] of [
@@ -35,18 +76,43 @@ test('public visit example advances through each role without writing to a clini
 test('language survives sign-in navigation, reload and mobile back link', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/', { waitUntil: 'networkidle' })
-  await page.getByRole('button', { name: 'Switch to English' }).click()
+  await page.getByRole('link', { name: 'Switch to English' }).click()
+  await expect(page).toHaveURL(/\/en$/)
   await page.getByRole('link', { name: 'Sign in', exact: true }).click()
   await expect(page).toHaveURL(/\/login$/)
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Sign in')
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/)
+  await expect(page.locator('link[rel="canonical"]')).toHaveCount(0)
+  await expect(page.locator('script[type="application/ld+json"]')).toHaveCount(0)
   await page.getByRole('button', { name: 'Переключить на русский' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Вход')
   await page.reload({ waitUntil: 'networkidle' })
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Вход')
   await page.getByRole('link', { name: 'На главную' }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Вся клиника')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Программа для стоматологии')
   await expect(page.locator('body')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+})
+
+test('mobile visitors can read the treatment example and FAQ in either language', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
+  await page.goto('/en', { waitUntil: 'networkidle' })
+  for (const lang of ['en', 'ru']) {
+    if (lang === 'ru') {
+      await page.getByRole('link', { name: 'Переключить на русский' }).click()
+      await expect(page).toHaveURL(/\/ru$/)
+    }
+    await expect(page.locator('html')).toHaveAttribute('lang', lang)
+    await expect(page.locator('head link[rel="canonical"]')).toHaveAttribute('href', new RegExp('/' + lang + '$'))
+    expect(await page.locator('header nav').evaluate(nav => nav.scrollWidth <= nav.clientWidth)).toBe(true)
+    await page.locator('header a[href="#treatment"]').click()
+    await expect(page.locator('#treatment figure')).toContainText(lang === 'ru' ? 'Зуб 26' : 'Tooth 26')
+    await page.locator('header a[href="#questions"]').click()
+    const question = page.locator('#questions details').nth(2)
+    await question.locator('summary').click()
+    await expect(question.locator('p')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  }
 })
 
 test('sign-in validates locally and classifies server failures without clearing inputs', async ({ page }) => {

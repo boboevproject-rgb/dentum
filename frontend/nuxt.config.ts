@@ -115,6 +115,7 @@ export default defineNuxtConfig({
     // hosts — see server/routes/api/v1/[...path].ts. NUXT_API_PROXY=true.
     apiProxy: process.env.NUXT_API_PROXY || 'false',
     public: {
+      siteUrl: 'https://dentum.online',
       // Client-side (browser)
       apiBaseUrl: process.env.API_BASE_URL || 'http://localhost:8000',
       demoMode: process.env.NUXT_PUBLIC_DEMO_MODE === 'true',

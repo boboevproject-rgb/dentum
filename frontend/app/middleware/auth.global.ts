@@ -36,6 +36,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
   // Initialize auth state (fetch user if token exists) - works on server and client
   await auth.init()
 
+  // Keep explicit language pages public even when setup is unfinished.
+  // Signed-in staff keep their dashboard and their own interface language.
+  if (/^\/(ru|en)\/?$/.test(to.path)) {
+    return auth.isAuthenticated.value ? navigateTo('/') : undefined
+  }
+
   if (auth.isAuthenticated.value) {
     // Authenticated users skip both the login page and the first-run wizard.
     if (to.path === '/login' || to.path === SETUP_PATH) return navigateTo('/')

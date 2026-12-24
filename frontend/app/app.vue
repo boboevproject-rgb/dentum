@@ -23,6 +23,9 @@ useHead(() => ({
 
 useSeoMeta({
   title: 'Dentum',
+  // Private workspaces and single-use patient links are never search results.
+  // Only the public product page opts in to indexing.
+  robots: 'noindex, nofollow',
   description: t('app.tagline')
 })
 </script>
