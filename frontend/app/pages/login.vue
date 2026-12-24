@@ -91,7 +91,6 @@ watch(password, () => {
     <main class="public-width">
       <div class="art">
         <DentumMolar />
-        <DentumModelCredit />
       </div>
       <section class="access">
         <h1>{{ title }}</h1>
@@ -208,7 +207,6 @@ main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; align-items: cent
   border-radius: 30px;
   padding: 2rem;
 }
-.art :deep(small) { display: block; max-width: 25em; margin: 1rem auto 0; }
 .access { width: min(100%, 25rem); justify-self: center; }
 h1 { font-size: clamp(2.05rem, 3.4vw, 2.5rem); font-weight: 660; line-height: 1.15; letter-spacing: -.045em; }
 .intro, .support { color: var(--sub); }

@@ -62,7 +62,10 @@ const action = computed(() => done.value
             </div>
           </div>
           <DentumMolar>
-            <div class="visit">
+            <div
+              class="visit"
+              aria-hidden="true"
+            >
               <span class="symbol"><UIcon name="i-lucide-calendar-check-2" /></span>
               <div>
                 <strong>10:30 – 11:00</strong>
@@ -265,7 +268,6 @@ const action = computed(() => done.value
     <footer>
       <div class="public-width">
         <span>© {{ new Date().getFullYear() }} Dentum</span>
-        <DentumModelCredit />
         <a
           v-if="fullManualUrl"
           :href="fullManualUrl"
@@ -442,7 +444,6 @@ footer a { font-weight: 620; min-height: 44px; }
   .role-summary { font-size: .92rem; }
   .roles button[aria-pressed=false] .role-summary { display: none; }
   .questions { padding-block: 3rem; }
-  footer .public-width :deep(small) { order: 3; width: 100%; }
   .mobile-manual { display: flex; }
 }
 @media (max-width: 580px) {

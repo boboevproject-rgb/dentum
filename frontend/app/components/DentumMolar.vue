@@ -1,15 +1,14 @@
 <script setup lang="ts">
 const { locale } = useI18n()
 const ru = computed(() => locale.value.startsWith('ru'))
+const attribution = computed(() => ru.value ? 'Зуб 26 · Автор и лицензия иллюстрации' : 'Tooth 26 · Artwork credit and license')
 </script>
 
 <template>
-  <div
-    class="model"
-    aria-hidden="true"
-  >
+  <div class="model">
     <svg
       class="dial"
+      aria-hidden="true"
       viewBox="0 0 500 500"
       fill="none"
       stroke="currentColor"
@@ -54,6 +53,7 @@ const ru = computed(() => locale.value.startsWith('ru'))
     >
     <svg
       class="pointer"
+      aria-hidden="true"
       viewBox="0 0 500 500"
       fill="none"
       stroke="currentColor"
@@ -74,7 +74,14 @@ const ru = computed(() => locale.value.startsWith('ru'))
         fill="currentColor"
       />
     </svg>
-    <span class="label">{{ ru ? 'Зуб 26' : 'Tooth 26' }}</span>
+    <a
+      class="label"
+      href="/models/attribution.html"
+      rel="license noopener"
+      target="_blank"
+      :title="attribution"
+      :aria-label="attribution"
+    >{{ ru ? 'Зуб 26' : 'Tooth 26' }}</a>
     <slot />
   </div>
 </template>
@@ -106,6 +113,9 @@ img { position: absolute; inset: 6% 8% auto; width: 84%; filter: drop-shadow(12p
 svg { position: absolute; inset: 0; width: 100%; }
 .dial { opacity: .76; }
 .label {
+  color: inherit;
+  text-decoration: none;
+  padding-top: .5rem;
   position: absolute;
   left: 71.2%;
   bottom: 84.5%;
@@ -116,4 +126,5 @@ svg { position: absolute; inset: 0; width: 100%; }
   width: 22%;
   white-space: nowrap;
 }
+.label:hover, .label:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 </style>
