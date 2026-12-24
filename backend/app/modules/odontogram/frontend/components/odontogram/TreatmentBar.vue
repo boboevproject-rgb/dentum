@@ -34,6 +34,8 @@ const props = withDefaults(defineProps<{
   hideDiagnosisIndicator?: boolean
   /** The plan dialog owns confirmation, cancellation and arch selection. */
   planPicker?: boolean
+  /** Source diagnosis, only used to suggest a procedure when opening the plan picker. */
+  diagnosisCatalogItemId?: string | null
   /** Mode determines which categories are shown and UI behavior */
   mode?: TreatmentBarMode
   /** When set (fixed-plan context), shows a"Adding to: {title}" banner instead of the plan selector. */
@@ -66,11 +68,15 @@ onMounted(async () => {
   }
 })
 
-// Does the catalog have any global items? Drives visibility of the Globals tab.
-const hasGlobalItems = computed(() =>
-  treatmentCatalog.globalMouthItems.value.length > 0
-  || treatmentCatalog.globalArchItems.value.length > 0
-)
+// A catalog item can be marked diagnostic even in a therapeutic category.
+// Do not offer those as planned procedures, including in the globals tab.
+function offeredInMode(item: OdontogramTreatment) {
+  return props.mode !== 'planning' || !item.is_diagnostic
+}
+
+const globalMouthItems = computed(() => treatmentCatalog.globalMouthItems.value.filter(offeredInMode))
+const globalArchItems = computed(() => treatmentCatalog.globalArchItems.value.filter(offeredInMode))
+const globalItemCount = computed(() => globalMouthItems.value.length + globalArchItems.value.length)
 
 // Categories from catalog (with fallback to constants), filtered by mode
 // NOTE: Must be defined before activeCategory watch that references it
@@ -89,7 +95,7 @@ const categories = computed(() => {
     const therapeutic = allCategories.filter(cat =>
       THERAPEUTIC_CATEGORIES.includes(cat as TreatmentClinicalCategory)
     )
-    if (hasGlobalItems.value) therapeutic.push(GLOBALS_CATEGORY)
+    if (globalItemCount.value) therapeutic.push(GLOBALS_CATEGORY)
     return therapeutic
   }
 
@@ -233,6 +239,7 @@ const currentTreatments = computed<TreatmentBarItem[]>(() => {
 
   if (catalogTreatments.length > 0) {
     return catalogTreatments
+      .filter(offeredInMode)
       // Category-grouped items always carry a mapping (unmapped globals are
       // excluded from treatmentsByCategory); the null-check narrows the type.
       .filter(c => c.odontogram_treatment_type != null && !isMultiToothOnlyType(c.odontogram_treatment_type))
@@ -307,10 +314,6 @@ const GLOBAL_GROUP_ORDER = [
 const globalsFilter = ref('')
 const treatmentsFilter = ref('')
 
-const globalItemCount = computed(() =>
-  treatmentCatalog.globalMouthItems.value.length + treatmentCatalog.globalArchItems.value.length
-)
-
 // Only worth showing a filter box once the list is long.
 const showGlobalsFilter = computed(() =>
   activeCategory.value === GLOBALS_CATEGORY && globalItemCount.value > 12
@@ -360,8 +363,8 @@ const treatmentGroups = computed<TreatmentBarGroup[]>(() => {
     }
     group[subGroup].push(globalItemToBarItem(c, subGroup))
   }
-  treatmentCatalog.globalMouthItems.value.filter(matchesGlobalsFilter).forEach(c => add(c, 'mouth'))
-  treatmentCatalog.globalArchItems.value.filter(matchesGlobalsFilter).forEach(c => add(c, 'arch'))
+  globalMouthItems.value.filter(matchesGlobalsFilter).forEach(c => add(c, 'mouth'))
+  globalArchItems.value.filter(matchesGlobalsFilter).forEach(c => add(c, 'arch'))
 
   const orderOf = (key: string) => {
     const idx = GLOBAL_GROUP_ORDER.indexOf(key)
@@ -392,7 +395,24 @@ watch(activeCategory, () => {
     emit('update:selectedTreatment', null)
     emit('update:selectedCatalogItemId', null)
   }
-})
+}, { flush: 'sync' })
+
+// Wait for the clinic catalog on a cold start. Never replace a manual choice
+// or save automatically. Only preselect a procedure offered by this picker.
+watch(() => treatmentCatalog.initialized.value && props.diagnosisCatalogItemId, (id) => {
+  if (!id || !props.planPicker || props.disabled || props.selectedTreatment
+    || activeCategory.value !== 'restauradora' || treatmentsFilter.value) return
+  const catalog = treatmentCatalog.treatments.value
+  const recommendedId = catalog.find(item => item.id === id)?.recommended_treatment_id
+  if (!recommendedId) return
+  const procedure = catalog.find(item => item.id === recommendedId)
+  if (!procedure?.clinical_category || procedure.is_diagnostic || procedure.treatment_scope !== 'tooth'
+    || !categories.value.includes(procedure.clinical_category)
+    || !procedure.odontogram_treatment_type || isMultiToothOnlyType(procedure.odontogram_treatment_type)) return
+  activeCategory.value = procedure.clinical_category
+  const item = currentTreatments.value.find(option => option.catalogItemId === recommendedId)
+  if (item) selectTreatment(item)
+}, { immediate: true })
 
 // ============================================================================
 // Global treatments (boca completa / arcada)
@@ -759,8 +779,10 @@ const planMenuItems = computed(() => [
         </div>
       </Transition>
 
-      <!-- Divider -->
-      <div class="divider" />
+      <div
+        v-if="!isDiagnosisMode || !hideDiagnosisIndicator"
+        class="divider"
+      />
 
       <!-- Category Tabs -->
       <div class="category-tabs">
@@ -1424,6 +1446,8 @@ const planMenuItems = computed(() => [
     order: 4;
     width: 100%;
     flex-wrap: nowrap;
+    /* Unsafe centering makes the first tabs unreachable on narrow screens. */
+    justify-content: safe center;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
   }
@@ -1707,10 +1731,6 @@ const planMenuItems = computed(() => [
   .divider {
     width: 100%;
     height: 1px;
-  }
-
-  .category-tabs {
-    justify-content: center;
   }
 
   .spacer {

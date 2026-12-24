@@ -12,9 +12,11 @@ const props = defineProps<{
   status: TreatmentStatus
   diagnosisMode?: boolean
   diagnoses?: Treatment[]
+  initialSurfaces?: Surface[]
   focusDiagnosis?: boolean
   readonly?: boolean
   saving?: boolean
+  saveFailed?: boolean
 }>()
 
 const selectedTreatment = defineModel<string | null>('selectedTreatment', { default: null })
@@ -289,7 +291,7 @@ watch(() => props.open, (isOpen) => {
     editing.value = null
     removing.value = null
     notes.value = ''
-    selectedSurfaces.value = []
+    selectedSurfaces.value = [...(props.initialSurfaces ?? [])]
     diagnosisStep.value = false
     if (props.diagnosisMode) {
       selectedTreatment.value = null
@@ -748,6 +750,13 @@ watch(() => props.open, (isOpen) => {
           role="alert"
         >
           {{ t('clinical.diagnosis.chooseCatalogItem') }}
+        </p>
+        <p
+          v-if="saveFailed"
+          class="w-full text-sm text-error"
+          role="alert"
+        >
+          {{ t('errors.createFailed') }}
         </p>
         <span class="text-caption text-subtle">
           <template v-if="diagnosisMode">{{ diagnosisStep ? '2 / 2' : '1 / 2' }} · </template>

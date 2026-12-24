@@ -255,13 +255,13 @@ export function useTreatmentPlans() {
   }
 
   // Add item to plan
-  async function addItem(planId: string, data: PlannedTreatmentItemCreate) {
+  async function addItem(planId: string, data: PlannedTreatmentItemCreate, options: { errorToast?: boolean } = {}) {
     loading.value = true
     try {
       const response = await api.post<ApiResponse<PlannedTreatmentItem>>(
         `/api/v1/treatment_plan/treatment-plans/${planId}/items`,
         data,
-        { errorToast: false }
+        { errorToast: false, transportErrorToast: options.errorToast }
       )
       if (currentPlan.value?.id === planId) {
         currentPlan.value.items.push(response.data)
@@ -269,10 +269,12 @@ export function useTreatmentPlans() {
       return response.data
     } catch (error) {
       console.error('Error adding treatment item:', error)
-      toast.add({
-        title: t('errors.createFailed'),
-        color: 'error'
-      })
+      if (options.errorToast !== false) {
+        toast.add({
+          title: t('errors.createFailed'),
+          color: 'error'
+        })
+      }
       return null
     } finally {
       loading.value = false

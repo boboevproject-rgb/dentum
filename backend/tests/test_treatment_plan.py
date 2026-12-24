@@ -2236,6 +2236,17 @@ async def test_diagnosis_to_confirmed_plan_to_assistant_appointment(
         treatment_scope="tooth",
     )
     db_session.add(diagnosis)
+    await db_session.flush()
+    db_session.add(
+        TreatmentOdontogramMapping(
+            clinic_id=diagnosis.clinic_id,
+            catalog_item_id=diagnosis.id,
+            odontogram_treatment_type="caries",
+            clinical_category="diagnostico",
+            visualization_rules=[],
+            visualization_config={},
+        )
+    )
     await db_session.commit()
 
     recorded = await client.post(
@@ -2245,10 +2256,19 @@ async def test_diagnosis_to_confirmed_plan_to_assistant_appointment(
             "catalog_item_id": str(diagnosis.id),
             "clinical_type": "caries",
             "tooth_numbers": [16],
-            "status": "planned",
+            "surfaces": ["O"],
+            "status": "performed",
         },
     )
     assert recorded.status_code == 201, recorded.text
+    source = recorded.json()["data"]
+    assert source["status"] == "performed"
+    assert source["performed_at"] == source["recorded_at"]
+    assert source["source_module"] == "odontogram"
+    catalog = await client.get("/api/v1/catalog/odontogram-treatments", headers=auth_headers)
+    assert catalog.status_code == 200, catalog.text
+    matching = next(row for row in catalog.json()["data"] if row["id"] == source["catalog_item_id"])
+    assert matching["recommended_treatment_id"] == setup["crown_id"]
 
     plan = await client.post(
         "/api/v1/treatment_plan/treatment-plans",
@@ -2262,13 +2282,29 @@ async def test_diagnosis_to_confirmed_plan_to_assistant_appointment(
         headers=auth_headers,
         json={
             "create_treatment": {
-                "catalog_item_id": setup["crown_id"],
-                "tooth_numbers": [16],
+                "catalog_item_id": matching["recommended_treatment_id"],
+                "tooth_numbers": [source["teeth"][0]["tooth_number"]],
+                "scope": "tooth",
+                "clinical_type": "crown",
                 "status": "planned",
             }
         },
     )
     assert planned.status_code == 201, planned.text
+    db_session.expire_all()
+    chart = await client.get(
+        f"/api/v1/odontogram/patients/{setup['patient_id']}/treatments", headers=auth_headers
+    )
+    assert chart.status_code == 200, chart.text
+    rows = {row["id"]: row for row in chart.json()["data"]}
+    assert len(rows) == 2
+    assert rows[source["id"]]["teeth"][0]["surfaces"] == ["O"]
+    assert rows[source["id"]]["status"] == "performed"
+    target = rows[planned.json()["data"]["treatment_id"]]
+    assert target["source_module"] == "treatment_plan"
+    assert target["status"] == "planned"
+    assert target["teeth"][0]["tooth_number"] == 16
+    assert not target["teeth"][0]["surfaces"]
     confirmed = await client.post(
         f"/api/v1/treatment_plan/treatment-plans/{plan_id}/confirm",
         headers=auth_headers,

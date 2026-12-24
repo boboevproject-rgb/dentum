@@ -27,6 +27,7 @@ import { viewsForTooth } from '~~/app/utils/treatmentView'
 import { isSurfaceTreatment } from './TreatmentIcons'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { correctableDiagnosis, diagnosesForTooth } from '../clinical/diagnosisReview'
+import PlanDiagnosisStrip, { type PlanDiagnosis } from './PlanDiagnosisStrip.vue'
 
 export type OdontogramMode = 'full' | 'view-only' | 'diagnosis' | 'planning'
 
@@ -119,10 +120,12 @@ function selectByNumber(number: number) {
 watch(dentitionMode, () => {
   cancelClickToApplyMode()
   emit('toothSelected', null)
-})
+}, { flush: 'sync' })
 const selectedTooth = ref<number | null>(null)
 const showSurfaceSelector = ref(false)
 const showProcedurePicker = ref(false)
+const planDiagnosis = ref<PlanDiagnosis | null>(null)
+const planSaveFailed = ref(false)
 const selectedArch = ref<Arch | null>(null)
 const focusedDiagnosis = ref<string | null>(null)
 const hoveredTooth = ref<number | null>(null)
@@ -224,6 +227,12 @@ const selectedProcedureName = computed(() => {
 })
 const procedureNeedsNextStep = computed(() => !globalScope.value
   && (selectedTooth.value === null || requiresSurfaces.value || isMultiToothMode.value))
+const procedureContext = computed(() => {
+  const target = globalScope.value
+    ? t('odontogram.globals.category')
+    : !planDiagnosis.value && selectedTooth.value ? `${t('odontogram.tooth')} ${selectedTooth.value}` : null
+  return [props.planTitle, planDiagnosis.value?.label, target].filter(Boolean).join(' · ')
+})
 const selectionHint = computed(() => {
   const multi = multiToothConfig.value
   if (multi) return t(multi.selectionMode === 'range' ? 'odontogram.multiTooth.hints.range' : 'odontogram.multiTooth.hints.free')
@@ -499,16 +508,20 @@ function clearSelectedTooth() {
   selectedTooth.value = null
 }
 
-function openProcedurePicker(tooth: number | null = null) {
+function openProcedurePicker(tooth: number | null = null, diagnosis: PlanDiagnosis | null = null) {
   if (!isPlanningMode.value || !props.planId || isReadonly.value || isSavingTreatment.value
     || loading.value || treatmentsLoading.value || loadError.value) return
   cancelClickToApplyMode()
+  // Switch dentition before setting the selection. A manual switch clears it.
+  if (diagnosis && tooth !== null) dentitionMode.value = tooth > 50 ? 'deciduous' : 'permanent'
+  planDiagnosis.value = diagnosis
   selectedTooth.value = tooth
   showProcedurePicker.value = true
 }
 
 function confirmProcedure() {
   if (!showProcedurePicker.value || !selectedTreatmentType.value || isReadonly.value || isSavingTreatment.value) return
+  planSaveFailed.value = false
   if (globalScope.value) {
     if (globalScope.value === 'global_arch' && !selectedArch.value) return
     void applyTreatment(null)
@@ -629,6 +642,19 @@ function requestMultiToothConfirm() {
   }
 }
 
+// A bottom toast can cover the retry button on small screens. Keep an error
+// inside the active confirmation dialog, or use the regular toast on the chart.
+async function savePlannedProcedure(planId: string, payload: TreatmentCreate) {
+  const revision = patientMutationSequence
+  const inDialog = showProcedurePicker.value || showSurfaceSelector.value || showMultiToothConfirm.value
+  planSaveFailed.value = false
+  const item = await treatmentPlansApi.addItem(planId, { create_treatment: payload }, { errorToast: !inDialog })
+  if (!item && inDialog && revision === patientMutationSequence && !isReadonly.value) {
+    planSaveFailed.value = true
+  }
+  return item
+}
+
 async function confirmMultiToothSelection(
   teethRoles: Array<{ tooth_number: number, role: 'pillar' | 'pontic' }> | null = null
 ) {
@@ -668,7 +694,7 @@ async function confirmMultiToothSelection(
     let treatmentId: string
     let itemId: string | undefined
     if (isPlanningMode.value && planId) {
-      const item = await treatmentPlansApi.addItem(planId, { create_treatment: payload })
+      const item = await savePlannedProcedure(planId, payload)
       if (!item) return
       if (operationSequence !== patientMutationSequence || patientId !== props.patientId || planId !== props.planId) return
       itemId = item.id
@@ -686,6 +712,7 @@ async function confirmMultiToothSelection(
 
     undoStack.value.push({ treatmentId, itemId, planId })
     resetMultiToothSelection()
+    planDiagnosis.value = null
     if (created) emit('treatmentAdd', created)
     emit('treatmentsChanged')
     selectedTooth.value = null
@@ -742,7 +769,7 @@ async function applyTreatment(toothNumber: number | null, surfaces?: Surface[]):
     let itemId: string | undefined
     let clinicalType = selectedTreatmentType.value || 'other'
     if (isPlanningMode.value && planId) {
-      const item = await treatmentPlansApi.addItem(planId, { create_treatment: payload })
+      const item = await savePlannedProcedure(planId, payload)
       if (!item) return false
       if (operationSequence !== patientMutationSequence || patientId !== props.patientId || planId !== props.planId) return false
       itemId = item.id
@@ -823,6 +850,8 @@ async function handleUndo(treatmentId?: string) {
 
 function cancelClickToApplyMode() {
   showProcedurePicker.value = false
+  planDiagnosis.value = null
+  planSaveFailed.value = false
   selectedArch.value = null
   selectedTreatmentType.value = null
   selectedCatalogItemId.value = null
@@ -1319,6 +1348,13 @@ defineExpose({
         @cancel="cancelClickToApplyMode"
       />
 
+      <PlanDiagnosisStrip
+        v-if="isPlanningMode && planId && !isReadonly"
+        :treatments="treatments"
+        :disabled="isSavingTreatment"
+        @add="diagnosis => openProcedurePicker(diagnosis.toothNumber, diagnosis)"
+      />
+
       <!-- Legend -->
       <OdontogramLegend />
 
@@ -1344,7 +1380,7 @@ defineExpose({
       :dismissible="!isSavingTreatment"
       :close="!isSavingTreatment"
       :title="t('odontogram.instructions.selectTreatment')"
-      :description="[planTitle, globalScope ? t('odontogram.globals.category') : selectedTooth ? t('odontogram.tooth') + ' ' + selectedTooth : null].filter(Boolean).join(' · ')"
+      :description="procedureContext"
       :ui="{ content: 'sm:max-w-2xl', footer: 'flex-col items-stretch p-3 sm:p-4' }"
       @update:open="open => { if (!open && !isSavingTreatment) cancelClickToApplyMode() }"
     >
@@ -1355,10 +1391,18 @@ defineExpose({
           mode="planning"
           selected-status="planned"
           plan-picker
+          :diagnosis-catalog-item-id="planDiagnosis?.catalogItemId"
           :disabled="isSavingTreatment"
         />
       </template>
       <template #footer>
+        <p
+          v-if="planSaveFailed"
+          class="text-sm text-error"
+          role="alert"
+        >
+          {{ t('errors.createFailed') }}
+        </p>
         <div
           v-if="globalScope === 'global_arch'"
           class="flex flex-wrap gap-2"
@@ -1417,6 +1461,8 @@ defineExpose({
       :status="isPlanningMode ? 'planned' : selectedTreatmentStatus"
       :diagnosis-mode="isDiagnosisMode"
       :diagnoses="selectedDiagnoses"
+      :save-failed="planSaveFailed"
+      :initial-surfaces="planDiagnosis?.toothNumber === selectedTooth ? planDiagnosis?.surfaces : undefined"
       :focus-diagnosis="!!focusedDiagnosis"
       :readonly="!canCorrectDiagnosis"
       :saving="isSavingTreatment"
@@ -1472,6 +1518,7 @@ defineExpose({
       v-if="multiToothConfig"
       v-model:open="showMultiToothConfirm"
       :saving="isSavingTreatment"
+      :save-failed="planSaveFailed"
       :config="multiToothConfig"
       :teeth="multiToothSelection.teeth"
       :status="isDiagnosisMode ? 'existing' : isPlanningMode ? 'planned' : selectedTreatmentStatus"

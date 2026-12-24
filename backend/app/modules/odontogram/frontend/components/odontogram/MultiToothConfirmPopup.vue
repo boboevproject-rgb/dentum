@@ -9,6 +9,7 @@ const props = defineProps<{
   teeth: number[]
   status: TreatmentStatus
   saving?: boolean
+  saveFailed?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -150,6 +151,13 @@ function handleConfirm() {
           {{ t('odontogram.multiTooth.willBeExisting') }}
         </div>
 
+        <p
+          v-if="saveFailed"
+          class="text-sm text-error"
+          role="alert"
+        >
+          {{ t('errors.createFailed') }}
+        </p>
         <div class="flex justify-end gap-2 pt-2">
           <UButton
             variant="ghost"
