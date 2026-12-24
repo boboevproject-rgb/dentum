@@ -206,6 +206,7 @@ async def purge_recordings() -> None:
                         ReceptionEvent.status == "cleanup",
                     )
                     .with_for_update(skip_locked=True)
+                    .execution_options(populate_existing=True)
                 )
                 if row is None:
                     continue
