@@ -11,4 +11,4 @@
 The landing and sign-in pages use `dentum-molar.webp`, a static rendering
 of this model with additional smoothing, a new viewing angle, lighting and
 a teal-tinted porcelain finish. The tooth label on both pages links to
-[the author, source and license](./attribution.html).
+[the author, source and license](/model-credits).

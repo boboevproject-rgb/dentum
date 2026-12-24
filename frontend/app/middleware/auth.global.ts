@@ -22,6 +22,9 @@ async function isSystemInitialized(): Promise<boolean> {
 }
 
 export default defineNuxtRouteMiddleware(async (to) => {
+  // This credits page contains only the source and license of the public illustration.
+  if (to.path === '/model-credits' || to.path === '/model-credits/') return
+
   const auth = useAuth()
 
   // ``/p/budget/<token>`` is the patient-facing budget view (ADR 0006),

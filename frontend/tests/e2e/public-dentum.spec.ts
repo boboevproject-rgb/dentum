@@ -10,7 +10,7 @@ test('each public URL serves localized content and search metadata without clien
   try {
     const sitemap = await context.request.get('/sitemap.xml')
     const robots = await context.request.get('/robots.txt')
-    const credit = await context.request.get('/models/attribution.html')
+    const credit = await context.request.get('/model-credits')
     expect(credit.status()).toBe(200)
     const source = await credit.text()
     expect(source).toContain('University of Dundee')
@@ -28,7 +28,7 @@ test('each public URL serves localized content and search metadata without clien
       await expect(page.locator('html')).toHaveAttribute('lang', lang)
       await expect(page.locator('h1')).toHaveText(heading)
       await expect(page.locator('body')).not.toContainText('University of Dundee')
-      await expect(page.locator('a[rel~="license"]')).toHaveAttribute('href', '/models/attribution.html')
+      await expect(page.locator('a[rel~="license"]')).toHaveAttribute('href', '/model-credits')
       await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /^index,/)
       const canonical = await page.locator('link[rel="canonical"]').getAttribute('href')
       const origin = new URL(canonical!).origin
@@ -130,7 +130,7 @@ test('sign-in validates locally and classifies server failures without clearing 
   })
   await page.goto('/login', { waitUntil: 'networkidle' })
   await expect(page.locator('body')).not.toContainText('University of Dundee')
-  await expect(page.locator('a[rel~="license"]')).toHaveAttribute('href', '/models/attribution.html')
+  await expect(page.locator('a[rel~="license"]')).toHaveAttribute('href', '/model-credits')
   const submit = page.getByRole('button', { name: 'Войти' })
   const email = page.getByLabel('Электронная почта')
   const password = page.locator('input[name="password"]')

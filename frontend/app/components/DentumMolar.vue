@@ -76,7 +76,7 @@ const attribution = computed(() => ru.value ? 'Зуб 26 · Автор и лиц
     </svg>
     <a
       class="label"
-      href="/models/attribution.html"
+      href="/model-credits"
       rel="license noopener"
       target="_blank"
       :title="attribution"
