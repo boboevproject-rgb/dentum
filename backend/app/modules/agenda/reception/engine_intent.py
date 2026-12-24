@@ -19,8 +19,19 @@ _TOPICS = {
     "booking": r"запис|запиш|прием|окно|окошк|свобод|место|визит|прийти|попасть|заброни|book|visit|slot|available|appointment",
 }
 
+_TAJIK_TOPICS = {
+    "location": "суроға|куҷо|ҷойгир|роҳи расидан",
+    "parking": "таваққуфгоҳ",
+    "hours": "соат|вақти кор|реҷаи кор|кушода|маҳкам|кор мекун|рӯзҳои кор",
+    "price": "нарх|арзиш|чанд|чанд пул|тахфиф|чӣ қадар",
+    "contact": "тамос|рақами телефон|почта",
+    "payment": "пардохт|нақд|корт|қисм-қисм",
+    "service": "хизмат|кӯдак|табобат|мутахассис|машварат",
+    "booking": "навбат|қабул|вақти холӣ|номнавис|сабт шав",
+}
 _SERVICE = re.compile(
-    r"\b(чистк\w*|консультаци\w*|осмотр\w*|пломб\w*|имплант\w*|рентген\w*|удалени\w*|"
+    r"\b(тозакун\w*|сафедкун\w*|машварат\w*|муоина\w*|пуркун\w*|"
+    r"чистк\w*|консультаци\w*|осмотр\w*|пломб\w*|имплант\w*|рентген\w*|удалени\w*|"
     r"отбелива\w*|брекет\w*|коронк\w*|протез\w*|элайнер\w*|гигиен\w*|"
     r"cleaning|consultation|implant\w*|xray|whitening|braces|crown\w*|filling\w*)"
 )
@@ -28,7 +39,9 @@ _SERVICE = re.compile(
 
 def _topics(text: str) -> set[str]:
     return {
-        topic for topic, prefixes in _TOPICS.items() if re.search(r"\b(" + prefixes + ")", text)
+        topic
+        for topic, prefixes in _TOPICS.items()
+        if re.search(r"\b(" + prefixes + "|" + _TAJIK_TOPICS[topic] + ")", text)
     }
 
 

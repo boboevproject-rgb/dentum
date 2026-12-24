@@ -18,7 +18,19 @@ from app.core.auth.models import Clinic
 from .engine_intent import answer
 from .engine_slots import NeedsStaffError, offers, reserve, timezone
 
-_STOP = {"стоп", "хватит", "отписка", "отписаться", "не пишите", "stop", "unsubscribe"}
+_STOP = {
+    "стоп",
+    "хватит",
+    "отписка",
+    "отписаться",
+    "не пишите",
+    "stop",
+    "unsubscribe",
+    "бас",
+    "қатъ кунед",
+    "нанависед",
+    "занг назанед",
+}
 _YES = {
     "1",
     "один",
@@ -30,9 +42,36 @@ _YES = {
     "confirm",
     "one",
     "i confirm",
+    "як",
+    "ҳа",
+    "бале",
+    "тасдиқ мекунам",
+    "бале тасдиқ мекунам",
+    "ҳа тасдиқ мекунам",
 }
-_NO = {"нет", "отмена", "отменить", "не надо", "не подтверждаю", "no", "cancel"}
+_NO = {
+    "нет",
+    "отмена",
+    "отменить",
+    "не надо",
+    "не подтверждаю",
+    "no",
+    "cancel",
+    "не",
+    "нест",
+    "намехоҳам",
+    "рад мекунам",
+    "тасдиқ намекунам",
+    "бекор кунед",
+}
 _CHOICE = {
+    "як": "1",
+    "якум": "1",
+    "аввал": "1",
+    "ду": "2",
+    "дуюм": "2",
+    "се": "3",
+    "сеюм": "3",
     "один": "1",
     "первый": "1",
     "первое": "1",
@@ -50,10 +89,14 @@ _CHOICE = {
     "third": "3",
 }
 _URGENT = re.compile(
+    r"фаврӣ|фавран|таъҷилӣ|ёрии таъҷил|нафас (?:гирифта наметавон|танг|намегир|кашидан душвор)|"
+    r"беҳуш|хунрав|хун (?:меравад|намемонад|қатъ намешавад)|"
     r"срочно|неотлож|не могу дышать|трудно дышать|задыха|кровотеч|не останавлива|"
     r"сильн\w* отек|без сознания|emergency|urgent|bleeding|breath|unconscious"
 )
 _MEDICAL = re.compile(
+    r"дард|варам|илтиҳоб|ҳарорат|таб дорам|захм|шикаст|хун|дору|ҳаб|чирк|ҳомила|беморӣ|"
+    r"ташхис|табобат кунам|чӣ кор кунам|чӣ бинӯшам|аломат|"
     r"\b(болит|болят|боль|ноет|гной|воспал|отек|опух|температур|травм|сломал|кров|"
     r"забол|таблет|лекарств|препарат|антибиот|доз|рецепт|беремен|аллерг|симптом|"
     r"диагноз|как леч|что делать|можно ли (мне )?(выпить|лечить|принимать)|что принять|назначен|выпить|"
@@ -61,17 +104,22 @@ _MEDICAL = re.compile(
     r"antibiotic|symptom|allerg|pregnan|prescri|diagnos|what should|can i take)"
 )
 _OPERATOR = re.compile(
+    r"корманд|маъмур|одам|пайваст кун|занг занед|қабулам|вақтамро|иваз кун|"
+    r"бекор кардани қабул|бекор кардани навбат|навбатам|"
     r"\b(оператор|регистрат|администратор|человек|перезвон|соединит|перенес|перенос|"
     r"отмен\w* (?:мо\w* )?(?:запис|прием|визит)|я (уже )?записан|мою запись|когда (мой|у меня) прием|"
     r"human|staff|operator|receptionist|call me|reschedule|cancel my|my appointment|"
     r"cancel (?:(?:a|the|an) )?(?:appointment|visit|booking))"
 )
 _BOOK = re.compile(
-    r"\b(записат|запишите|запиши|записаться|заброниру|запись на|book\b|make an appointment)"
+    r"\b(записат|запишите|запиши|записаться|заброниру|запись на|book\b|make an appointment|"
+    r"навбат (?:мехоҳам|гир|бигир)|номнавис|сабт (?:кун|шав)|ба қабул (?:оян|биё|рав|даро))"
 )
 _GREET = re.compile(
-    r"(здравствуй(те)?|привет|доброе утро|добрый (день|вечер)|алло|начать|старт|возобновить|hello|hi|start)"
+    r"(здравствуй(те)?|привет|доброе утро|добрый (день|вечер)|алло|начать|старт|возобновить|hello|hi|start|"
+    r"салом|ассалому алайкум|субҳ ба хайр|оғоз|аз нав)"
 )
+_TAJIK = re.compile(r"[ҷқҳғӯӣ]|\b(салом|ман|навбат|нарх|суроға|куҷо|фардо|дандон|чанд|соат)\b")
 _NAME = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 _PHONE = re.compile(r"\+[1-9][0-9]{6,14}")
 
@@ -93,21 +141,21 @@ def is_opt_out(text: str) -> bool:
 
 def _when(text: str, today: date) -> date | None:
     for days, markers in (
-        (2, ("послезавтра", "day after tomorrow")),
-        (1, ("завтра", "tomorrow")),
-        (0, ("сегодня", "today")),
+        (2, ("послезавтра", "day after tomorrow", "пасфардо")),
+        (1, ("завтра", "tomorrow", "фардо")),
+        (0, ("сегодня", "today", "имрӯз")),
     ):
         if any(word in text for word in markers):
             return today + timedelta(days=days)
     for weekday, markers in enumerate(
         (
-            ("понедельник", "monday"),
-            ("вторник", "tuesday"),
-            ("сред", "wednesday"),
-            ("четверг", "thursday"),
-            ("пятниц", "friday"),
-            ("суббот", "saturday"),
-            ("воскресень", "sunday"),
+            ("понедельник", "monday", "душанбе"),
+            ("вторник", "tuesday", "сешанбе"),
+            ("сред", "wednesday", "чоршанбе"),
+            ("четверг", "thursday", "панҷшанбе"),
+            ("пятниц", "friday", "ҷумъа"),
+            ("суббот", "saturday", "шанбе"),
+            ("воскресень", "sunday", "якшанбе"),
         )
     ):
         if any(re.search(r"\b" + word, text) for word in markers):
@@ -120,7 +168,9 @@ def _when(text: str, today: date) -> date | None:
 
 
 def _name(text: str) -> str | None:
-    parts = re.sub(r"^(?:меня зовут|my name is)\s+", "", text.strip(" .!"), flags=re.I).split()
+    parts = re.sub(
+        r"^(?:меня зовут|my name is|номи ман|ман)\s+", "", text.strip(" .!"), flags=re.I
+    ).split()
     if not 2 <= len(parts) <= 4 or len(text) > 100:
         return None
     if parts[0].casefold() in {
@@ -135,6 +185,15 @@ def _name(text: str) -> str | None:
         "how",
         "yes",
         "no",
+        "ҳа",
+        "бале",
+        "тасдиқ",
+        "не",
+        "мехоҳам",
+        "чӣ",
+        "кай",
+        "чанд",
+        "нарх",
     }:
         return None
     if not all(2 <= len(part) <= 50 and _NAME.fullmatch(part) for part in parts):
@@ -146,6 +205,9 @@ def _label(slot: dict, lang: str, voice: bool) -> str:
     instant = datetime.fromisoformat(slot["start"]).astimezone(ZoneInfo(slot["zone"]))
     if lang == "en":
         return instant.strftime("%d %b at %H:%M")
+    if lang == "tg":
+        months = "январ феврал март апрел май июн июл август сентябр октябр ноябр декабр".split()
+        return f"{instant.day} {months[instant.month - 1]}, соати {instant:%H:%M}"
     if voice:
         months = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
         return f"{instant.day} {months[instant.month - 1]} в {instant:%H:%M}"
@@ -168,18 +230,17 @@ async def respond(
     now = datetime.now(UTC)
     text = " ".join(text.split())
     msg = text.casefold().replace("ё", "е").strip(" .!,?")
-    lang = state.get("lang") or (
-        "en"
-        if (
-            config.get("voice_language") == "en-US"
-            if voice
-            else re.fullmatch(r"[a-z][a-z '\-?]*", msg)
-        )
-        else "ru"
-    )
+    lang = state.get("lang")
+    if not lang:
+        if voice or (simulated and config.get("voice_language") == "tg-TJ"):
+            lang = {"tg-TJ": "tg", "en-US": "en"}.get(config.get("voice_language"), "ru")
+        elif _TAJIK.search(msg):
+            lang = "tg"
+        else:
+            lang = "en" if re.fullmatch(r"[a-z][a-z '\-?]*", msg) else "ru"
 
-    def say(ru: str, en: str) -> str:
-        return en if lang == "en" else ru
+    def say(ru: str, en: str, tg: str) -> str:
+        return tg if lang == "tg" else en if lang == "en" else ru
 
     def reply(
         message: str, next_state: dict | None = None, status: str = "active", **extra
@@ -191,22 +252,34 @@ async def respond(
             "urgent": say(
                 "При угрозе здоровью немедленно обратитесь в местную экстренную службу. Не ждите ответа клиники.",
                 "In an emergency, contact local emergency services immediately. Do not wait for the clinic.",
+                "Дар ҳолати фавқулода фавран ба хадамоти ёрии таъҷилӣ муроҷиат кунед. Ҷавоби клиникаро интизор нашавед.",
             ),
             "medical": say(
-                "На медицинские вопросы отвечает врач.", "Medical questions need a clinician."
+                "На медицинские вопросы отвечает врач.",
+                "Medical questions need a clinician.",
+                "Ба саволҳои тиббӣ духтур ҷавоб медиҳад.",
             ),
-            "no_slots": say("Не нашёл свободного времени.", "I could not find an open time."),
+            "no_slots": say(
+                "Не нашёл свободного времени.",
+                "I could not find an open time.",
+                "Вақти холӣ ёфт нашуд.",
+            ),
             "booking_review": say(
-                "Не удалось подтвердить запись автоматически.", "I could not confirm automatically."
+                "Не удалось подтвердить запись автоматически.",
+                "I could not confirm automatically.",
+                "Навбат ба таври худкор тасдиқ нашуд.",
             ),
         }
         notice = say(
-            "Передаю обращение сотруднику клиники.", "I'll pass your request to the clinic team."
+            "Передаю обращение сотруднику клиники.",
+            "I'll pass your request to the clinic team.",
+            "Дархости шуморо ба корманди клиника месупорам.",
         )
         if simulated:
             notice = say(
                 "В рабочем режиме обращение получит сотрудник.",
                 "In live mode the team would receive this request.",
+                "Дар ҳолати корӣ дархостро корманди клиника мегирад.",
             )
         return reply(
             (messages.get(reason, "") + " " + notice).strip(), status="handoff", reason=reason
@@ -244,13 +317,19 @@ async def respond(
             return handoff("no_slots")
         labels = [f"{i}. {_label(slot, lang, voice)}" for i, slot in enumerate(choices, 1)]
         prompt = [
-            say("Выберите время по часам клиники.", "Choose a time in the clinic's local time.")
+            say(
+                "Выберите время по часам клиники.",
+                "Choose a time in the clinic's local time.",
+                "Вақтро аз рӯи соати маҳаллии клиника интихоб кунед.",
+            )
         ]
         if expired:
             prompt.insert(
                 0,
                 say(
-                    "Предыдущее предложение больше не действует.", "The previous offer has expired."
+                    "Предыдущее предложение больше не действует.",
+                    "The previous offer has expired.",
+                    "Муҳлати пешниҳоди пешина гузашт.",
                 ),
             )
         if simulated:
@@ -259,6 +338,7 @@ async def respond(
                 say(
                     "Демонстрация. Время для примера, запись не создаётся.",
                     "Demo times. No appointment will be created.",
+                    "Ин вақтҳо барои намунаанд. Навбат сабт намешавад.",
                 ),
             )
         prompt.extend(labels)
@@ -268,6 +348,7 @@ async def respond(
                 if voice
                 else "Ответьте номером. Ещё варианты — 9. Оператор — 0.",
                 "Choose a number. More times, 9. Staff, 0.",
+                "Рақами вақтро интихоб кунед. Барои вақтҳои дигар 9, барои корманд 0.",
             )
         )
         return reply(
@@ -288,35 +369,53 @@ async def respond(
         summary = say(
             f"Консультация, {slot} по времени клиники. Пациент — {name}.",
             f"Consultation on {slot}, clinic time. Patient: {name}.",
+            f"Машварат {slot} бо вақти клиника. Бемор — {name}.",
         )
+        if voice and config.get("voice_provider") == "elevenlabs":
+            # A second provider must not receive the patient's name in TTS.
+            summary = say(
+                f"Консультация, {slot} по времени клиники.",
+                f"Consultation on {slot}, clinic time.",
+                f"Машварат {slot} бо вақти клиника.",
+            )
         question = say(
             "Для подтверждения скажите «Подтверждаю» или нажмите 1. Для отказа скажите «Нет».",
             "Say confirm or press 1 to book. Say no to decline.",
+            "Барои тасдиқи навбат «Тасдиқ мекунам» гӯед ё тугмаи якро пахш кунед. Барои рад кардан «Не» гӯед.",
         )
         if not voice:
             question = say(
                 "Для записи ответьте «Подтверждаю» или 1. Для отказа — «Нет».",
                 "Reply confirm or 1 to book. Reply no to decline.",
+                "Барои тасдиқи навбат «Тасдиқ мекунам» ё 1 нависед. Барои рад кардан «Не» нависед.",
             )
         return reply(f"{summary} {question}", {**data, "step": "confirm"})
 
     try:
         if is_opt_out(msg):
             return reply(
-                say("Автоматические ответы отключены.", "Automated replies stopped."),
+                say(
+                    "Автоматические ответы отключены.",
+                    "Automated replies stopped.",
+                    "Ҷавобҳои худкор қатъ шуданд.",
+                ),
                 status="closed",
                 reason="opt_out",
             )
         if reason := clinical_reason(msg):
             return handoff(reason)
-        if msg in {"0", "ноль", "нуль", "zero"} or _OPERATOR.search(msg):
+        if msg in {"0", "ноль", "нуль", "zero", "сифр"} or _OPERATOR.search(msg):
             return handoff("operator")
         step = state.get("step")
         if msg in _NO:
             if not step:
                 return handoff("operator")
             return reply(
-                say("Новая запись не создана.", "No new appointment was made."),
+                say(
+                    "Новая запись не создана.",
+                    "No new appointment was made.",
+                    "Навбати нав сабт нашуд.",
+                ),
                 status="closed",
                 reason="cancelled",
             )
@@ -327,11 +426,14 @@ async def respond(
                 if voice
                 else "Я виртуальный администратор. Для записи ответьте 1. Для связи с сотрудником — 0. Можно задать вопрос о клинике.",
                 "I'm a virtual receptionist. Choose 1 to book or 0 for staff, or ask about the clinic.",
+                "Ман ёвари маҷозии клиника ҳастам. Барои гирифтани навбат рақами якро интихоб кунед. Барои суҳбат бо корманд рақами сифрро интихоб кунед. Пас аз садо савол диҳед."
+                if voice
+                else "Ман ёвари маҷозии клиника ҳастам. Барои навбат 1, барои суҳбат бо корманд 0 нависед. Метавонед дар бораи клиника савол диҳед.",
             )
             return reply((intro + " " + guide).strip(), {"lang": lang})
 
         if not step or _BOOK.search(msg):
-            if msg == "1" or _BOOK.search(msg):
+            if msg in {"1", "як", "один", "one"} or _BOOK.search(msg):
                 intent, fact = "book", ""
             else:
                 intent, fact = await answer(config, msg)
@@ -339,7 +441,11 @@ async def respond(
                 return reply(
                     fact
                     + " "
-                    + say("Для записи — 1. Для связи с сотрудником — 0.", "To book, 1. Staff, 0."),
+                    + say(
+                        "Для записи — 1. Для связи с сотрудником — 0.",
+                        "To book, 1. Staff, 0.",
+                        "Барои навбат 1, барои суҳбат бо корманд 0.",
+                    ),
                     {"lang": lang},
                 )
             if intent != "book":
@@ -353,7 +459,18 @@ async def respond(
         data = {k: v for k, v in state.items() if k != "retries"}
         if step == "choose":
             choices = state["choices"]
-            if msg in ("9", "еще", "другие", "more", "девять", "nine"):
+            if msg in (
+                "9",
+                "еще",
+                "другие",
+                "more",
+                "девять",
+                "nine",
+                "нуҳ",
+                "нӯҳ",
+                "дигар",
+                "боз",
+            ):
                 day = date.fromisoformat(state["day"]) if state.get("day") else None
                 return await choose(day, after=datetime.fromisoformat(choices[-1]["start"]))
             choice = _CHOICE.get(msg, msg)
@@ -364,6 +481,7 @@ async def respond(
                     say(
                         "Выберите номер из списка или 0 для оператора.",
                         "Choose a listed number or 0 for staff.",
+                        "Рақамро аз рӯйхат интихоб кунед ё барои суҳбат бо корманд 0-ро пахш кунед.",
                     )
                 )
             data["selected"] = data.pop("choices")[int(choice) - 1]
@@ -372,6 +490,7 @@ async def respond(
                 say(
                     "Назовите имя и фамилию пациента.",
                     "Please provide the patient's first and last name.",
+                    "Ном ва насаби беморро гӯед." if voice else "Ном ва насаби беморро нависед.",
                 ),
                 data,
             )
@@ -383,6 +502,7 @@ async def respond(
                     say(
                         "Нужны имя и фамилия. Для оператора — 0.",
                         "Please give both names, or choose 0 for staff.",
+                        "Ном ва насаб лозим аст. Барои суҳбат бо корманд 0-ро интихоб кунед.",
                     )
                 )
             data["name"] = name
@@ -395,6 +515,7 @@ async def respond(
                 say(
                     "Укажите телефон с кодом страны, начиная с +.",
                     "Enter your phone starting with + and country code.",
+                    "Рақами телефонро бо аломати + ва рамзи кишвар нависед.",
                 ),
                 data,
             )
@@ -406,6 +527,7 @@ async def respond(
                     say(
                         "Нужен номер с кодом страны, начиная с +.",
                         "Please include + and country code.",
+                        "Рақам бояд бо + ва рамзи кишвар оғоз шавад.",
                     )
                 )
             return confirm({**data, "phone": phone})
@@ -416,6 +538,7 @@ async def respond(
                     say(
                         "Подтвердите запись словом «Подтверждаю» или нажмите 1. Для отказа — «Нет».",
                         "Please say confirm or choose 1 to book. Say no to decline.",
+                        "Барои тасдиқ «Тасдиқ мекунам» ё 1, барои рад кардан «Не».",
                     )
                 )
             if simulated:
@@ -423,6 +546,7 @@ async def respond(
                     say(
                         "Проверка завершена. Запись не создана.",
                         "Demo complete. No appointment was created.",
+                        "Санҷиш ба анҷом расид. Навбат сабт нашуд.",
                     ),
                     status="closed",
                     reason="simulation",
@@ -435,6 +559,7 @@ async def respond(
                 say(
                     f"Вы записаны на консультацию {when} по времени клиники.",
                     f"Your consultation is booked for {when}, clinic time.",
+                    f"Шумо ба машварат барои {when} бо вақти клиника сабт шудед.",
                 ),
                 status="booked",
                 appointment_id=appointment_id,

@@ -11,6 +11,10 @@ const current = defineModel<Channel | null>('current', { required: true })
 const { t } = useI18n()
 const toast = useToast()
 
+watch(() => form.value.voice_language, (lang) => {
+  if (lang === 'tg-TJ') form.value.voice_provider = 'elevenlabs'
+})
+
 function callback(channel: Channel): string {
   const path = props.settings.callback_urls[channel]
   if (!path) return ''
@@ -130,8 +134,12 @@ async function copy(url: string) {
               </label>
               <label class="reception-field">
                 {{ t('aiReception.speech') }}
-                <select v-model="form.voice_language">
+                <select
+                  v-model="form.voice_language"
+                  data-testid="voice-language"
+                >
                   <option value="ru-RU">Русский</option>
+                  <option value="tg-TJ">Тоҷикӣ</option>
                   <option value="en-US">English</option>
                 </select>
               </label>
@@ -199,6 +207,61 @@ async function copy(url: string) {
               :configured="settings.configured[key]"
             />
           </div>
+          <section
+            v-if="channel === 'voice'"
+            class="space-y-3 pt-3 border-t border-default"
+          >
+            <h3 class="text-h3 flex items-center gap-2">
+              <UIcon
+                name="i-lucide-audio-lines"
+                class="size-5 text-primary"
+              />
+              {{ t('aiReception.speechEngine.title') }}
+            </h3>
+            <label class="reception-field">
+              {{ t('aiReception.speechEngine.provider') }}
+              <select
+                v-model="form.voice_provider"
+                data-testid="voice-provider"
+              >
+                <option
+                  value="twilio"
+                  :disabled="form.voice_language === 'tg-TJ'"
+                >{{ t('aiReception.speechEngine.standard') }}</option>
+                <option value="elevenlabs">{{ t('aiReception.speechEngine.natural') }}</option>
+              </select>
+            </label>
+            <p
+              v-if="form.voice_language === 'tg-TJ'"
+              class="reception-note"
+            >
+              {{ t('aiReception.speechEngine.tajik') }}
+            </p>
+            <template v-if="form.voice_provider === 'elevenlabs'">
+              <div class="reception-grid">
+                <label class="reception-field">
+                  {{ t('aiReception.speechEngine.voiceId') }}
+                  <input
+                    v-model.trim="form.elevenlabs_voice_id"
+                    data-testid="elevenlabs-id"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    :spellcheck="false"
+                    maxlength="64"
+                    dir="ltr"
+                  >
+                </label>
+                <ReceptionSecret
+                  v-model="secrets.elevenlabs_api_key"
+                  name="elevenlabs_api_key"
+                  :configured="settings.configured.elevenlabs_api_key"
+                />
+              </div>
+              <p class="reception-help">
+                {{ t('aiReception.speechEngine.disclosure') }}
+              </p>
+            </template>
+          </section>
           <p class="reception-note">
             {{ t(channel === 'voice' ? 'aiReception.voiceGuide' : 'aiReception.metaGuide') }}
           </p>

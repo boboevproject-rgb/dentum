@@ -14,12 +14,13 @@ from app.core.auth.models import Clinic
 from app.database import async_session_maker
 
 from . import channels, engine, transcription
-from .models import ReceptionEvent, ReceptionThread
+from .models import ReceptionCallMetric, ReceptionEvent, ReceptionThread
+from .recordings import purge_recordings
 from .settings import opaque, pack, read, unpack
 
 logger = logging.getLogger(__name__)
 STAFF = "Передаю обращение сотруднику клиники."
-RESUME = {"старт", "начать", "start", "возобновить"}
+RESUME = {"старт", "начать", "start", "возобновить", "оғоз", "аз нав"}
 
 
 async def thread_for(
@@ -246,7 +247,9 @@ async def _next(
         event.status, event.payload = "muted", ""
         return None
     if thread.reason == "opt_out":
-        text = "hello" if text.strip().lower() == "start" else "привет"
+        text = {"start": "hello", "оғоз": "салом", "аз нав": "салом"}.get(
+            text.strip().lower(), "привет"
+        )
     if data.get("audio_error"):
         answer = handoff(data["audio_error"])
     elif data.get("audio_ref"):
@@ -273,7 +276,13 @@ async def _next(
             answer = {
                 "status": "active",
                 "state": previous["state"],
-                "text": "Пожалуйста, отправьте «Подтверждаю» текстом. Для отказа напишите «Нет».",
+                "text": {
+                    "tg": "Барои тасдиқ «Тасдиқ мекунам» нависед. Барои рад кардан «Не» нависед.",
+                    "en": "Please type confirm to book, or no to decline.",
+                }.get(
+                    previous["state"].get("lang"),
+                    "Пожалуйста, отправьте «Подтверждаю» текстом. Для отказа напишите «Нет».",
+                ),
             }
         else:
             sent_at = previous.get("prompt_sent_at")
@@ -362,6 +371,17 @@ async def maintain() -> None:
     await drain()
     async with async_session_maker.begin() as db:
         await db.execute(
+            delete(ReceptionCallMetric).where(
+                ReceptionCallMetric.started_at < now - timedelta(days=92)
+            )
+        )
+        await db.execute(
+            delete(ReceptionEvent).where(
+                ReceptionEvent.channel == "voice_media",
+                ReceptionEvent.created_at < now - timedelta(minutes=3),
+            )
+        )
+        await db.execute(
             delete(ReceptionEvent).where(
                 ReceptionEvent.created_at < now - timedelta(days=2),
                 ReceptionEvent.status.notin_(("pending", "sending", "transcribing")),
@@ -387,3 +407,4 @@ async def maintain() -> None:
                 | (ReceptionThread.updated_at < now - timedelta(days=14)),
             )
         )
+    await purge_recordings()

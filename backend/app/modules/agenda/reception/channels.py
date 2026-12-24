@@ -365,6 +365,13 @@ def verify_voice(config: dict, url: str, params: dict[str, str], signature: str)
         or params.get("Direction", "inbound") != "inbound"
     ):
         return False
+    return signed_twilio_form(token, url, params, signature)
+
+
+def signed_twilio_form(token: str, url: str, params: dict[str, str], signature: str) -> bool:
+    """Callers must separately bind the signed account and resource to their clinic."""
+    if not token or not signature:
+        return False
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname or parts.fragment or parts.username:
         return False
@@ -376,30 +383,67 @@ def verify_voice(config: dict, url: str, params: dict[str, str], signature: str)
     return hmac.compare_digest(expected, signature.encode())
 
 
-def voice_xml(config: dict, action_url: str, text: str, status: str) -> str:
+def voice_xml(
+    config: dict,
+    action_url: str,
+    text: str,
+    status: str,
+    *,
+    playback: str = "",
+    record_cleanup: str = "",
+) -> str:
     """Generate a TwiML response. The caller and model can only provide text."""
     language = _get(config, "voice_language")
-    if language not in _VOICES:
+    if language not in _VOICES and language != "tg-TJ":
         language = "ru-RU"
     root = ET.Element("Response")
     parent = root
-    if status == "active":
+    tajik = language == "tg-TJ"
+    # Twilio has no native Tajik voice or Gather speech model. Never send
+    # Tajik text through a Russian voice, or record without a consent step.
+    if tajik and not playback:
+        text = ""
+        status = "handoff"
+    if status in ("active", "consent") and not record_cleanup:
+        speech = (
+            {}
+            if tajik or status == "consent"
+            else {
+                "language": language,
+                "speechModel": "phone_call",
+                "speechTimeout": "2",
+            }
+        )
         parent = ET.SubElement(
             root,
             "Gather",
-            input="speech dtmf",
-            language=language,
-            speechModel="phone_call",
-            speechTimeout="2",
+            input="speech dtmf" if speech else "dtmf",
             timeout="6",
             numDigits="1",
             action=action_url,
             actionOnEmptyResult="true",
             method="POST",
+            **speech,
         )
-    if text:
+    if playback:
+        ET.SubElement(parent, "Play").text = playback
+    elif text:
         say = ET.SubElement(parent, "Say", language=language, voice=_VOICES[language])
         say.text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", text)
+    if tajik and status == "active" and playback and record_cleanup:
+        ET.SubElement(
+            root,
+            "Record",
+            action=action_url,
+            method="POST",
+            playBeep="true",
+            maxLength="12",
+            timeout="3",
+            finishOnKey="0123456789",
+            recordingStatusCallback=record_cleanup,
+            recordingStatusCallbackMethod="POST",
+            recordingStatusCallbackEvent="completed",
+        )
     transfer = _get(config, "handoff_number")
     if status == "handoff" and _E164.fullmatch(transfer) and transfer != config.get("voice_number"):
         dial = ET.SubElement(root, "Dial", timeout="25")

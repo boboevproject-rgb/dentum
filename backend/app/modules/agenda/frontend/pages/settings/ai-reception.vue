@@ -2,6 +2,8 @@
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { channels, useAiReception, type Channel } from '../../composables/useAiReception'
 import ReceptionChannels from '../../components/reception/ReceptionChannels.vue'
+import ReceptionOutbound from '../../components/reception/ReceptionOutbound.vue'
+import ReceptionAnalytics from '../../components/reception/ReceptionAnalytics.vue'
 import ReceptionHandoffs from '../../components/reception/ReceptionHandoffs.vue'
 import ReceptionPreview from '../../components/reception/ReceptionPreview.vue'
 import ReceptionSecret from '../../components/reception/ReceptionSecret.vue'
@@ -13,12 +15,14 @@ const { can } = usePermissions()
 const allowed = computed(() => can(PERMISSIONS.admin.clinicWrite))
 const { settings, form, secrets, saving, loading, dirty, saveError, problem, reset, load, save } = useAiReception()
 const toast = useToast()
-const tabs = ['assistant', 'channels', 'staff', 'preview'] as const
+const tabs = ['assistant', 'channels', 'outbound', 'staff', 'analytics', 'preview'] as const
 const tab = ref<typeof tabs[number]>('assistant')
 const opened = ref<Channel | null>(null)
 const count = ref(0)
 const testing = ref(false)
 const attempted = ref(false)
+const confirmingCalls = ref(false)
+const wide = computed(() => tab.value === 'analytics' || tab.value === 'outbound')
 const version = ref(0)
 const activeChannels = computed(() => channels.filter(c => settings.value?.[`${c}_enabled`]).length)
 const active = computed(() => settings.value?.enabled && activeChannels.value > 0)
@@ -38,14 +42,24 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('beforeunload', confirmLeave))
 onBeforeRouteLeave(() => !dirty.value || window.confirm(t('aiReception.leave')))
 
-async function persist() {
-  if (testing.value || !dirty.value) return
+function configureVoice() {
+  opened.value = 'voice'
+  tab.value = 'channels'
+}
+
+async function persist(approved = false) {
+  if (testing.value || saving.value || !dirty.value) return
   attempted.value = true
   if (problem.value) {
     tab.value = problem.value.section
     if (problem.value.channel) opened.value = problem.value.channel
     return
   }
+  if (!approved && form.value.outbound_enabled && !settings.value?.outbound_enabled) {
+    confirmingCalls.value = true
+    return
+  }
+  confirmingCalls.value = false
   if (await save()) {
     attempted.value = false
     version.value++
@@ -100,7 +114,10 @@ function discard() {
       :actions="[{ label: t('common.retry'), onClick: load }]"
     />
     <template v-else>
-      <div class="reception-workspace">
+      <div
+        class="reception-workspace"
+        :class="{ 'reception-wide': wide }"
+      >
         <div class="min-w-0">
           <nav
             class="reception-tabs"
@@ -120,7 +137,7 @@ function discard() {
           </nav>
 
           <fieldset
-            v-show="tab !== 'staff'"
+            v-show="tab !== 'staff' && tab !== 'analytics'"
             :disabled="saving"
             class="reception-fields"
             :class="{ 'preview-open': tab === 'preview' }"
@@ -321,19 +338,30 @@ function discard() {
               v-model:current="opened"
               :settings="settings"
             />
+            <ReceptionOutbound
+              v-else-if="current === 'outbound'"
+              v-model:form="form"
+              :settings="settings"
+              :dirty="dirty"
+              @configure-voice="configureVoice"
+              @configure-assistant="tab = 'assistant'"
+            />
           </fieldset>
+          <ReceptionAnalytics v-if="tab === 'analytics'" />
           <ReceptionHandoffs
             v-show="tab === 'staff'"
             @count="count = $event"
           />
         </div>
         <aside
+          v-show="!wide"
           class="preview"
           :class="{ 'show-preview': tab === 'preview' }"
         >
           <ReceptionPreview
             :key="version"
             :greeting="settings.greeting"
+            :language="settings.voice_language"
             :llm="settings.llm_enabled"
             :dirty="dirty"
             @pending="testing = $event"
@@ -378,18 +406,52 @@ function discard() {
             :loading="saving"
             :disabled="testing"
             data-testid="reception-save"
-            @click="persist"
+            @click="persist()"
           >
             {{ t('common.save') }}
           </UButton>
         </div>
       </footer>
+      <UModal
+        v-model:open="confirmingCalls"
+        :title="t('aiReception.outbound.confirmTitle')"
+        :description="t('aiReception.outbound.confirmHelp')"
+        :ui="{ footer: 'flex-wrap justify-end' }"
+      >
+        <template #body>
+          <p class="reception-note">
+            {{ t('aiReception.outbound.confirmSchedule', {
+              start: String(form.outbound_start_hour).padStart(2, '0'),
+              end: String(form.outbound_end_hour).padStart(2, '0'),
+              zone: settings.timezone,
+              limit: form.outbound_daily_limit,
+              hours: form.outbound_hours_before
+            }) }}
+          </p>
+        </template>
+        <template #footer>
+          <UButton
+            color="neutral"
+            variant="outline"
+            @click="confirmingCalls = false"
+          >
+            {{ t('common.cancel') }}
+          </UButton>
+          <UButton
+            data-testid="confirm-outbound-enable"
+            @click="persist(true)"
+          >
+            {{ t('aiReception.outbound.confirmButton') }}
+          </UButton>
+        </template>
+      </UModal>
     </template>
   </div>
 </template>
 
 <style>
-.reception { max-width: 78rem; margin: 0 auto; color: var(--color-text); }
+.reception { min-width: 0; max-width: 78rem; margin: 0 auto; color: var(--color-text); }
+.reception-fields { min-width: 0; }
 .reception .reception-workspace { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .reception .reception-tabs {
   display: grid;
@@ -496,12 +558,13 @@ function discard() {
 .reception .preview { min-width: 0; }
 .reception .preview:not(.show-preview), .reception .preview-open { display: none; }
 @media (min-width: 620px) {
-  .reception .reception-tabs { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .reception .reception-tabs { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .reception-field :is(input, select, textarea) { font-size: .875rem; }
 }
 @media (min-width: 1180px) {
   .reception .reception-workspace { grid-template-columns: minmax(0, 1fr) minmax(19rem, 33%); }
-  .reception .reception-tabs { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .reception .reception-tabs { grid-template-columns: repeat(5, minmax(0,1fr)); }
+  .reception .reception-wide { grid-template-columns: minmax(0, 1fr); }
   .reception .reception-tabs button:last-child { display: none; }
   .reception .preview, .reception .preview:not(.show-preview) { display: block; position: sticky; top: 5rem; }
   .reception .preview-open { display: block; }

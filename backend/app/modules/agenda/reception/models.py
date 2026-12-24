@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -16,6 +16,21 @@ class ReceptionSettings(Base):
     )
     config: Mapped[str] = mapped_column(Text)
     revision: Mapped[UUID] = mapped_column(default=uuid4)
+
+
+class ReceptionCallMetric(Base):
+    """One row per inbound call. No phone, audio, transcript or patient ID."""
+
+    __tablename__ = "agenda_reception_call_metrics"
+    thread_id: Mapped[UUID] = mapped_column(primary_key=True)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id", ondelete="CASCADE"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_turn_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    language: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(String(48), default="")
+    turns: Mapped[int] = mapped_column(Integer)
+    __table_args__ = (Index("ix_reception_metric_window", "clinic_id", "started_at"),)
 
 
 class ReceptionThread(Base):

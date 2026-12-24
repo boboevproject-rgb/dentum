@@ -20,7 +20,9 @@ from app.core.auth.router import limiter
 from app.core.schemas import ApiResponse
 from app.database import get_db
 
-from . import channels, inbox
+from . import analytics, channels, inbox, outbound
+from . import voice as speech_api
+from .engine_slots import timezone
 from .models import ReceptionEvent, ReceptionThread
 from .settings import PHONE, callback, choices, opaque, pack, public, read, save, unpack
 
@@ -45,6 +47,13 @@ async def get_settings(ctx: Context, db: Db) -> ApiResponse[dict]:
 @admin.put("/settings")
 async def put_settings(changes: dict, ctx: Context, db: Db) -> ApiResponse[dict]:
     return ApiResponse(data=await save(db, ctx, changes))
+
+
+@admin.get("/analytics")
+async def call_analytics(ctx: Context, db: Db, days: int = 30) -> ApiResponse[dict]:
+    if days not in {7, 30, 90}:
+        raise HTTPException(422, "invalid_report_period")
+    return ApiResponse(data=await analytics.report(db, ctx.clinic_id, timezone(ctx.clinic), days))
 
 
 @admin.post("/preview")
@@ -110,6 +119,8 @@ async def resolve(thread_id: UUID, ctx: Context, db: Db) -> ApiResponse[dict]:
 
 
 router.include_router(admin)
+router.include_router(outbound.router)
+router.include_router(speech_api.router)
 
 
 async def _body(request: Request, limit: int) -> bytes:
@@ -198,29 +209,48 @@ async def voice(request: Request, clinic_id: UUID, db: Db, turn: str = "") -> Re
         raise HTTPException(409, "invalid_turn")
     # Initial callbacks only start a conversation. A new nonce is bound to
     # this specific call and utterance, including the final confirmation.
-    digits, speech = params.get("Digits", "").strip(), params.get("SpeechResult", "").strip()
+    tajik = cfg["voice_language"] == "tg-TJ"
+    needs_consent = tajik and not current.get("speech_consent")
+    revised = bool(turn and current.get("revision") != cfg.get("revision"))
+    digits, speech = ("", "")
+    if turn and not revised:
+        digits, speech = await speech_api.input_for(
+            cfg, params, consented=not needs_consent, db=db, clinic_id=clinic_id
+        )
     text = (digits or speech) if turn else ""
     count = current.get("count", 0) + 1
+    consented = tajik and not revised and (not needs_consent or (digits == "1" and not speech))
     if (
         count > 25
         or len(text) > 1000
         or (digits and (speech or not re.fullmatch(r"[0-9]", digits)))
         or (turn and not text and current.get("silence"))
-        or (turn and current.get("revision") != cfg.get("revision"))
+        or revised
     ):
         reply = inbox.handoff("operator")
+    elif needs_consent and not turn:
+        reply = {"text": speech_api.CONSENT_TG, "status": "active", "state": {}}
+    elif needs_consent and not consented:
+        reply = inbox.handoff("operator")
+    elif needs_consent:
+        # Consent applies to audio processing only, never to a booking.
+        reply = await inbox.answer_for(db, thread, cfg, sender, "")
     elif turn and not text:
         reply = {
             "status": "active",
-            "text": "Повторите, пожалуйста."
-            if cfg["voice_language"] == "ru-RU"
-            else "Please repeat.",
+            "text": {
+                "ru-RU": "Повторите, пожалуйста.",
+                "tg-TJ": "Лутфан, такрор кунед.",
+                "en-US": "Please repeat.",
+            }[cfg["voice_language"]],
             "state": current.get("state", {}),
         }
     else:
         reply = await inbox.answer_for(db, thread, cfg, sender, text)
     if cfg["voice_language"] == "en-US" and reply["text"] == inbox.STAFF:
         reply["text"] = "I will pass this request to the clinic team."
+    if tajik and reply["text"] == inbox.STAFF:
+        reply["text"] = "Дархости шуморо ба корманди клиника месупорам."
     nonce = secrets.token_hex(16)
     inbox.remember(
         thread,
@@ -231,9 +261,28 @@ async def voice(request: Request, clinic_id: UUID, db: Db, turn: str = "") -> Re
         turn=nonce,
         caller=sender,
         silence=bool(turn and not text),
+        speech_consent=consented,
         count=count,
     )
-    xml = channels.voice_xml(cfg, base + "/" + nonce, reply["text"], reply["status"])
+    xml = await speech_api.render(
+        db,
+        clinic_id,
+        cfg,
+        base + "/" + nonce,
+        reply["text"],
+        "consent" if needs_consent and not turn else reply["status"],
+        consented=consented,
+        call_sid=call,
+    )
+    if xml.failed and reply["status"] != "handoff":
+        inbox.remember(thread, cfg, inbox.handoff("speech_unavailable"), sender, text)
+    await analytics.log_turn(
+        db,
+        thread,
+        cfg["voice_language"],
+        "booked" if reply["status"] == "booked" else thread.status,
+        thread.reason,
+    )
     db.add(
         ReceptionEvent(
             clinic_id=clinic_id,

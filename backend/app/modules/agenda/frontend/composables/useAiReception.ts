@@ -15,7 +15,7 @@ export const channelSecrets = {
   instagram: ['ig_token', 'ig_app_secret', 'ig_verify_token'],
   voice: ['twilio_auth_token']
 } as const
-export type SecretKey = typeof channelSecrets[Channel][number] | 'openai_api_key'
+export type SecretKey = typeof channelSecrets[Channel][number] | 'openai_api_key' | 'elevenlabs_api_key'
 export type Secrets = Partial<Record<SecretKey, string>>
 
 function emptyForm() {
@@ -24,6 +24,11 @@ function emptyForm() {
     whatsapp_enabled: false,
     instagram_enabled: false,
     voice_enabled: false,
+    outbound_enabled: false,
+    outbound_hours_before: 24,
+    outbound_start_hour: 9,
+    outbound_end_hour: 18,
+    outbound_daily_limit: 20,
     booking_enabled: false,
     llm_enabled: false,
     transcribe_enabled: false,
@@ -40,13 +45,17 @@ function emptyForm() {
     twilio_account_sid: '',
     voice_number: '',
     handoff_number: '',
-    voice_language: 'ru-RU'
+    voice_language: 'ru-RU' as 'ru-RU' | 'en-US' | 'tg-TJ',
+    voice_provider: 'twilio' as 'twilio' | 'elevenlabs',
+    elevenlabs_voice_id: ''
   }
 }
 
 export type ReceptionForm = ReturnType<typeof emptyForm>
 interface Choice { id: string, name: string }
 export interface ReceptionSettings extends ReceptionForm {
+  revision?: string | null
+  timezone: string
   configured: Partial<Record<SecretKey, boolean>>
   callback_urls: Partial<Record<Channel, string>>
   professionals: Choice[]
@@ -77,7 +86,7 @@ function editable(saved: ReceptionSettings): ReceptionForm {
 }
 
 interface Problem {
-  section: 'assistant' | 'channels'
+  section: 'assistant' | 'channels' | 'outbound'
   message: string
   channel?: Channel
 }
@@ -90,6 +99,11 @@ export function useAiReception() {
   const saving = ref(false)
   const loading = ref(true)
   const saveError = ref(false)
+  // Pausing a dependency disarms calls. Re-enabling the channel must never
+  // silently resume a previously scheduled campaign.
+  watch(() => form.value.enabled && form.value.voice_enabled, (enabled) => {
+    if (!enabled) form.value.outbound_enabled = false
+  }, { flush: 'sync' })
   const dirty = computed(() => !!settings.value && (
     Object.values(secrets.value).some(v => v !== undefined)
     || JSON.stringify(editable(settings.value)) !== JSON.stringify(form.value)
@@ -150,6 +164,19 @@ export function useAiReception() {
     if (!/^v\d{1,3}\.0$/.test(draft.meta_version)) {
       return { section: 'channels', channel: 'whatsapp', message: 'versionInvalid' }
     }
+    if (!Number.isInteger(draft.outbound_hours_before) || draft.outbound_hours_before < 1 || draft.outbound_hours_before > 72) {
+      return { section: 'outbound', message: 'outbound.invalidHours' }
+    }
+    if (!Number.isInteger(draft.outbound_daily_limit) || draft.outbound_daily_limit < 1 || draft.outbound_daily_limit > 200) {
+      return { section: 'outbound', message: 'outbound.invalidLimit' }
+    }
+    if (!Number.isInteger(draft.outbound_start_hour) || !Number.isInteger(draft.outbound_end_hour)
+      || draft.outbound_start_hour < 8 || draft.outbound_end_hour > 20 || draft.outbound_start_hour >= draft.outbound_end_hour) {
+      return { section: 'outbound', message: 'outbound.invalidWindow' }
+    }
+    if (draft.elevenlabs_voice_id && !/^[a-zA-Z0-9_-]{8,64}$/.test(draft.elevenlabs_voice_id)) {
+      return { section: 'channels', channel: 'voice', message: 'speechEngine.invalidId' }
+    }
     if (!draft.enabled) return null
     for (const channel of channels) {
       if (!draft[`${channel}_enabled`]) continue
@@ -170,6 +197,12 @@ export function useAiReception() {
         if (draft.voice_number === draft.handoff_number) {
           return { section: 'channels', channel, message: 'differentNumbers' }
         }
+        if (draft.voice_language === 'tg-TJ' && draft.voice_provider !== 'elevenlabs') {
+          return { section: 'channels', channel, message: 'speechEngine.tajik' }
+        }
+        if (draft.voice_provider === 'elevenlabs' && (!hasSecret('elevenlabs_api_key') || !draft.elevenlabs_voice_id)) {
+          return { section: 'channels', channel, message: 'speechEngine.required' }
+        }
       }
     }
     return null
@@ -181,7 +214,7 @@ export function useAiReception() {
     saveError.value = false
     try {
       const response = await api.put<ApiResponse<ReceptionSettings>>(
-        receptionPath + '/settings', { ...form.value, ...secrets.value }, { errorToast: false }
+        receptionPath + '/settings', { ...form.value, ...secrets.value, revision: settings.value.revision }, { errorToast: false }
       )
       settings.value = response.data
       reset()

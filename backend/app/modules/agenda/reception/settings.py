@@ -8,14 +8,14 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.auth.dependencies import ClinicContext
-from app.core.auth.models import ClinicMembership, User
+from app.core.auth.models import Clinic, ClinicMembership, User
 from app.core.email.encryption import decrypt_password, encrypt_password
 from app.core.plugins.registry import module_registry
 from app.modules.agenda.models import Cabinet
@@ -28,7 +28,11 @@ KEYS = {
     "instagram": ("ig_token", "ig_app_secret", "ig_verify_token"),
     "voice": ("twilio_auth_token",),
 }
-SECRETS = {"openai_api_key", *(key for fields in KEYS.values() for key in fields)}
+SECRETS = {
+    "openai_api_key",
+    "elevenlabs_api_key",
+    *(key for fields in KEYS.values() for key in fields),
+}
 PHONE = re.compile(r"\+[1-9][0-9]{6,14}")
 
 
@@ -54,7 +58,14 @@ class Options(BaseModel):
     twilio_account_sid: str = Field(default="", max_length=64)
     voice_number: str = Field(default="", max_length=32)
     handoff_number: str = Field(default="", max_length=32)
-    voice_language: Literal["ru-RU", "en-US"] = "ru-RU"
+    voice_language: Literal["ru-RU", "en-US", "tg-TJ"] = "ru-RU"
+    voice_provider: Literal["twilio", "elevenlabs"] = "twilio"
+    elevenlabs_voice_id: str = Field(default="", max_length=64, pattern=r"^[a-zA-Z0-9_-]*$")
+    outbound_enabled: StrictBool = False
+    outbound_hours_before: int = Field(default=24, ge=1, le=72)
+    outbound_start_hour: int = Field(default=9, ge=8, le=19)
+    outbound_end_hour: int = Field(default=18, ge=9, le=20)
+    outbound_daily_limit: int = Field(default=20, ge=1, le=200)
 
 
 def pack(data: dict) -> str:
@@ -111,12 +122,14 @@ async def choices(db: AsyncSession, clinic_id: UUID) -> dict:
         "professionals": [{"id": str(d.id), "name": d.full_name} for d in doctors],
         "cabinets": [{"id": str(r.id), "name": r.name} for r in rooms],
         "schedules_active": module_registry.is_active("schedules"),
+        "timezone": await db.scalar(select(Clinic.timezone).where(Clinic.id == clinic_id)),
     }
 
 
 def public(config: dict, clinic_id: UUID, available: dict) -> dict:
     return {
         **{k: config.get(k) for k in Options.model_fields},
+        "revision": config.get("revision"),
         "configured": {k: bool(config.get(k)) for k in sorted(SECRETS)},
         "callback_urls": {ch: callback(clinic_id, ch) for ch in CHANNELS},
         **available,
@@ -124,6 +137,8 @@ def public(config: dict, clinic_id: UUID, available: dict) -> dict:
 
 
 def validate(data: dict, available: dict) -> None:
+    if data["outbound_enabled"] and data["outbound_start_hour"] >= data["outbound_end_hour"]:
+        raise HTTPException(422, "invalid_outbound_window")
     if data["llm_enabled"] and not (data["openai_api_key"] and data["openai_model"]):
         raise HTTPException(422, "ai_not_configured")
     if data["transcribe_enabled"] and not data["openai_api_key"]:
@@ -151,6 +166,12 @@ def validate(data: dict, available: dict) -> None:
         if not all(data[k] for k in (*fields, account)):
             raise HTTPException(422, channel + "_not_configured")
     if data["voice_enabled"]:
+        if data["voice_language"] == "tg-TJ" and data["voice_provider"] != "elevenlabs":
+            raise HTTPException(422, "natural_voice_required")
+        if data["voice_provider"] == "elevenlabs" and not (
+            data["elevenlabs_api_key"] and len(data["elevenlabs_voice_id"]) >= 8
+        ):
+            raise HTTPException(422, "natural_voice_not_configured")
         target = data["handoff_number"]
         if (
             not PHONE.fullmatch(data["voice_number"])
@@ -164,16 +185,25 @@ def validate(data: dict, available: dict) -> None:
 async def save(db: AsyncSession, ctx: ClinicContext, changes: dict) -> dict:
     # Never include a submitted value, even in a validation error.
     old = await read(db, ctx.clinic_id)
+    # An older open tab must not restart calls after another administrator
+    # has stopped them. Preserve partial updates from older API clients.
+    revision = old.get("revision")
+    if changes.get("revision", revision) != revision:
+        raise HTTPException(409, "reception_settings_changed")
     try:
         options = Options.model_validate(
             {
                 **{k: old[k] for k in Options.model_fields},
-                **{k: v for k, v in changes.items() if k not in SECRETS},
+                **{k: v for k, v in changes.items() if k not in SECRETS and k != "revision"},
             }
         )
     except ValidationError:
         raise HTTPException(422, "invalid_reception_settings") from None
     data = options.model_dump(mode="json")
+    # A master stop also disarms paid outbound calls. Re-enabling reception
+    # must never resume an old campaign without an explicit opt-in.
+    if not data["enabled"] or not data["voice_enabled"]:
+        data["outbound_enabled"] = False
     for key in SECRETS:
         value = changes.get(key, old.get(key, ""))
         if not isinstance(value, str) or not re.fullmatch(r"[!-~]{0,4096}", value.strip()):
@@ -183,9 +213,16 @@ async def save(db: AsyncSession, ctx: ClinicContext, changes: dict) -> dict:
     available = await choices(db, ctx.clinic_id)
     validate(data, available)
     values = {"config": pack(data), "revision": uuid4()}
-    await db.execute(
-        insert(ReceptionSettings)
-        .values(clinic_id=ctx.clinic_id, **values)
-        .on_conflict_do_update(index_elements=["clinic_id"], set_=values)
-    )
-    return public(data, ctx.clinic_id, available)
+    statement = insert(ReceptionSettings).values(clinic_id=ctx.clinic_id, **values)
+    if revision:
+        statement = statement.on_conflict_do_update(
+            index_elements=["clinic_id"],
+            set_=values,
+            where=ReceptionSettings.revision == UUID(revision),
+        )
+    else:
+        statement = statement.on_conflict_do_nothing(index_elements=["clinic_id"])
+    saved = await db.scalar(statement.returning(ReceptionSettings.revision))
+    if saved is None:
+        raise HTTPException(409, "reception_settings_changed")
+    return public({**data, "revision": str(saved)}, ctx.clinic_id, available)

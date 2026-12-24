@@ -10,7 +10,7 @@ export default defineNuxtPlugin(() => {
     descriptionKey: 'aiReception.description',
     permission: PERMISSIONS.admin.clinicWrite,
     icon: 'i-lucide-bot-message-square',
-    searchKeywords: ['whatsapp', 'instagram', 'twilio', 'openai', 'calls', 'ai', 'phone', 'звонки', 'ии', 'регистратура', 'запись'],
+    searchKeywords: ['whatsapp', 'instagram', 'twilio', 'openai', 'elevenlabs', 'calls', 'ai', 'phone', 'call center', 'звонки', 'ии', 'регистратура', 'запись', 'обзвон', 'колл-центр', 'таджикский', 'тоҷикӣ', 'аналитика'],
     order: 10
   })
 })

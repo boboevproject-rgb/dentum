@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { ApiResponse } from '~~/app/types'
-import { receptionPath, type PreviewReply } from '../../composables/useAiReception'
+import { receptionPath, type PreviewReply, type ReceptionForm } from '../../composables/useAiReception'
 
-const props = defineProps<{ dirty: boolean, greeting: string, llm: boolean }>()
+const props = defineProps<{ dirty: boolean, greeting: string, llm: boolean, language: ReceptionForm['voice_language'] }>()
 const emit = defineEmits<{ pending: [value: boolean] }>()
 const { t } = useI18n()
 const api = useApi()
@@ -15,6 +15,7 @@ const failed = ref(false)
 const log = ref<HTMLElement>()
 const editor = ref<HTMLInputElement>()
 const closed = computed(() => status.value !== 'active')
+const examples = computed(() => props.language === 'tg-TJ' ? 'exampleTajik' : 'example')
 
 function reset() {
   if (pending.value) return
@@ -118,9 +119,9 @@ async function send(message: string) {
           type="button"
           :disabled="dirty || pending"
           class="example"
-          @click="send(t('aiReception.example.' + example))"
+          @click="send(t(`aiReception.${examples}.${example}`))"
         >
-          {{ t('aiReception.example.' + example) }}
+          {{ t(`aiReception.${examples}.${example}`) }}
         </button>
       </div>
       <p

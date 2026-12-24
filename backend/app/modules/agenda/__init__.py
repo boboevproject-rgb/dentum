@@ -11,7 +11,13 @@ from .models import (
     AppointmentStatusEvent,
     Cabinet,
 )
-from .reception.models import ReceptionEvent, ReceptionSettings, ReceptionThread
+from .reception.models import (
+    ReceptionCallMetric,
+    ReceptionEvent,
+    ReceptionSettings,
+    ReceptionThread,
+)
+from .reception.outbound_models import OutboundCall, OutboundConsent
 from .router import router
 
 
@@ -71,6 +77,9 @@ class AgendaModule(BaseModule):
             ReceptionSettings,
             ReceptionThread,
             ReceptionEvent,
+            ReceptionCallMetric,
+            OutboundCall,
+            OutboundConsent,
         ]
 
     def get_router(self) -> APIRouter:
@@ -86,6 +95,7 @@ class AgendaModule(BaseModule):
 
     def get_scheduled_jobs(self) -> list[ScheduledJob]:
         from .reception.inbox import maintain
+        from .reception.outbound import dispatch
 
         return [
             ScheduledJob(
@@ -94,7 +104,14 @@ class AgendaModule(BaseModule):
                 trigger="interval",
                 trigger_args={"seconds": 30},
                 name="Deliver pending reception replies",
-            )
+            ),
+            ScheduledJob(
+                id="agenda_reception_outbound",
+                func=dispatch,
+                trigger="interval",
+                trigger_args={"minutes": 2},
+                name="Confirm appointments by opt-in voice calls",
+            ),
         ]
 
     def get_tools(self) -> list:

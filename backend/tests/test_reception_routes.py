@@ -75,6 +75,7 @@ async def test_setup_preview_and_privacy(client, auth_headers, test_clinic, db_s
         await db_session.commit()
         for method, path, body in (
             ("GET", "settings", None),
+            ("GET", "analytics", None),
             ("GET", "handoffs", None),
             ("PUT", "settings", CONFIG),
             ("POST", "preview", {"text": "Hello"}),
@@ -183,6 +184,17 @@ async def test_meta_confirmation_must_follow_sent_summary(
     assert "Вы записаны" in reply.await_args.args[3]
 
 
+@pytest.mark.parametrize("score", ["0.2", "", "nan", "1.2", "invalid"])
+async def test_ambiguous_voice_confirmation_is_never_used_for_a_visit(score):
+    from app.modules.agenda.reception.voice import input_for
+
+    cfg = {"voice_language": "ru-RU"}
+    assert await input_for(cfg, {"SpeechResult": "Подтверждаю.", "Confidence": score}) == ("", "")
+    assert await input_for(cfg, {"SpeechResult": "Да", "Confidence": "0.90"}) == ("", "Да")
+    assert await input_for(cfg, {"Digits": "1"}) == ("1", "")
+    assert await input_for(cfg, {"Digits": "1", "SpeechResult": "нет"}) == ("0", "")
+
+
 async def test_voice_signature_replay_and_transfer(
     client, auth_headers, test_clinic, db_session, monkeypatch
 ):
@@ -214,6 +226,17 @@ async def test_voice_signature_replay_and_transfer(
     assert ElementTree.fromstring(answer.text).find("Dial/Number").text == CONFIG["handoff_number"]
     assert (await call(action.removeprefix(settings.PUBLIC_URL), Digits="0")).text == answer.text
     assert await db_session.scalar(select(func.count()).select_from(ReceptionEvent)) == 2
+    # Replays, previews and subsequent staff resolution must not inflate or
+    # erase the original call's outcome.
+    await client.post(BASE + "/preview", headers=auth_headers, json={"text": "оператор"})
+    handoffs = (await client.get(BASE + "/handoffs", headers=auth_headers)).json()["data"]
+    await client.post(BASE + "/handoffs/" + handoffs[0]["id"] + "/resolve", headers=auth_headers)
+    stats = await client.get(BASE + "/analytics?days=7", headers=auth_headers)
+    assert stats.status_code == 200, stats.text
+    inbound = stats.json()["data"]["inbound"]
+    assert inbound["total"] == inbound["handoff"] == 1
+    assert inbound["turns"] == 2 and inbound["reasons"] == {"operator": 1}
+    assert INBOUND not in stats.text and KEY not in stats.text and data["CallSid"] not in stats.text
 
 
 @pytest.mark.parametrize("channel", ["instagram", "whatsapp"])
